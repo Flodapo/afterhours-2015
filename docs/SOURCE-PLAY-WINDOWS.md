@@ -47,10 +47,11 @@ server first**; a live writer lease is refused.
 | --- | --- |
 | Set cash | Absolute bank balance |
 | Set REP level | Total score from installed thresholds; style scores unchanged |
-| Unlock-all preset | `$9999999` cash and maximum installed REP level |
+| Unlock-all preset | `$9999999` cash, maximum REP, REP part/category unlocks, and every Amy/story shop offer (including suspension tuning) |
 
 Map race markers still need **open events** (above). Story mission progress is
 not rewritten by this tool; use `nfs-afterhours story` for supported checkpoints.
+Buy newly offered story parts in the garage with the max cash.
 
 ```bat
 save-edit.bat
@@ -73,3 +74,11 @@ stuck). The server now:
 - Makes room for a newly chosen exit when the queue is nearly full
 
 Regression: `a_dnf_exit_commits_when_the_section_queue_has_only_one_free_slot`.
+
+## Garage entry under open events
+
+A full open-events unlock burst can also starve free-roam garage entry (phone,
+pause map, and the entrance prompt). Ambient producers stop below the section
+bound so race leave and garage/map frames keep headroom; client frames may
+still spend that headroom up to the full queue. Discovery and invitation
+publishes slow down while the section lane is tight.

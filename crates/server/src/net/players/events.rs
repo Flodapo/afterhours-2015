@@ -1188,14 +1188,18 @@ impl PlayerListener {
         self.events = events;
         self
     }
-    /// Whether an in-progress race or restart still needs section headroom for
-    /// its own leave and checkpoint frames.
+    /// Whether ambient producers must leave section headroom for race
+    /// leave/checkpoints, or for free-roam garage / map travel while a
+    /// discovery backlog (open-events unlock burst) is still publishing.
     fn event_reserves_section_headroom(&self) -> bool {
-        self.event_state.entries.values().any(|e| e.race.is_some())
+        self.event_discovery.has_pending_publications()
+            || self.ai.open_events()
+            || self.event_state.entries.values().any(|e| e.race.is_some())
             || !self.event_state.restarts.is_empty()
     }
-    /// Section queue depth ambient producers may fill to. The event step itself
-    /// still uses [`MAX_PENDING`] so it can spend the reserved slots.
+    /// Section queue depth ambient producers may fill to. Client frames and
+    /// the event step still use [`MAX_PENDING`] so they can spend the reserved
+    /// slots (garage return / map travel / race leave).
     pub(in crate::net::players) fn section_admit_limit(&self) -> usize {
         if self.event_reserves_section_headroom() {
             MAX_PENDING.saturating_sub(EVENT_SECTION_HEADROOM)
@@ -1570,9 +1574,12 @@ impl PlayerListener {
             || !state.restarts.is_empty();
         // Open-events can flip many invitation flags at once. Publish a few
         // per pass so free-roam unlocks drain without filling the section
-        // queue ahead of a later race.
-        const INVITATION_BATCH: usize = 8;
-        let mut invitation_budget = INVITATION_BATCH;
+        // queue ahead of garage entry or a later race.
+        let invitation_batch = if self.ai.open_events() { 2 } else { 8 };
+        let section_room = self
+            .section_admit_limit()
+            .saturating_sub(self.outbound.sections.len());
+        let mut invitation_budget = invitation_batch.min(section_room);
         for content in catalog.iter().filter(|_| full && !hold_invitations) {
             if invitation_budget == 0 {
                 break;

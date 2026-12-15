@@ -4,14 +4,14 @@
 
 //! Offline local-save editor for Afterhours 2015.
 //!
-//! Uses the same operator bank/REP writes the server already owns. Stop the
-//! game and server first; a live writer lease is refused. Race unlocks on the
-//! map are the launcher's open-events setting, not a save cell.
+//! Uses the same operator bank/REP/story-offer writes the server already owns.
+//! Stop the game and server first; a live writer lease is refused. Race unlocks
+//! on the map are the launcher's open-events setting, not a save cell.
 
 use clap::{Parser, Subcommand};
 use nfs_services::{
     bank::{self, Balance},
-    persistent,
+    category_unlocks, item_content, item_unlocks, persistent,
     reputation::{self, Scores, Thresholds},
 };
 use nfs_storage::{AccountId, InventoryRepository, Snapshot, SqliteRepository, Timestamp};
@@ -59,7 +59,8 @@ enum Command {
         #[arg(value_name = "level")]
         level: u32,
     },
-    /// Max cash, max REP level. Pair with open-events in start.bat for races.
+    /// Max cash, max REP, and every Amy/story shop offer (suspension tuning…).
+    /// Pair with open-events in start.bat for races.
     UnlockAll,
     /// Interactive menu.
     Menu,
@@ -106,7 +107,10 @@ fn run(cli: Cli) -> Result<(), String> {
             let max = session.max_rep_level()?;
             session.set_cash(9_999_999)?;
             session.set_rep(max)?;
-            println!("Applied unlock-all preset: $9999999 cash, REP level {max}.");
+            let story = session.unlock_all_parts()?;
+            println!(
+                "Applied unlock-all preset: $9999999 cash, REP level {max}, {story} story shop offers."
+            );
             println!("For every ordinary race on the map, also run start.bat (open-events on).");
             session.print_status()?;
         }
@@ -125,7 +129,7 @@ fn menu(data: &Path, account: Option<&str>, content: Option<&Path>) -> Result<()
         println!();
         println!("1) Set cash");
         println!("2) Set REP level");
-        println!("3) Unlock-all preset (max cash + max REP)");
+        println!("3) Unlock-all preset (max cash + max REP + Amy/story parts)");
         println!("4) Refresh");
         println!("0) Quit");
         print!("Choice: ");
@@ -155,7 +159,10 @@ fn menu(data: &Path, account: Option<&str>, content: Option<&Path>) -> Result<()
                 let max = session.max_rep_level()?;
                 session.set_cash(9_999_999)?;
                 session.set_rep(max)?;
-                println!("Applied unlock-all preset: $9999999 cash, REP level {max}.");
+                let story = session.unlock_all_parts()?;
+                println!(
+                    "Applied unlock-all preset: $9999999 cash, REP level {max}, {story} story shop offers."
+                );
                 println!("Use start.bat so open-events keeps every ordinary race on the map.");
             }
             "4" => continue,
@@ -205,6 +212,7 @@ struct Session {
     repository: SqliteRepository,
     catalog: persistent::Catalog,
     thresholds: Thresholds,
+    items: item_content::ItemContent,
     snapshot: Snapshot,
 }
 
@@ -250,6 +258,8 @@ impl Session {
             .map_err(|e| format!("persistent-content.json: {e}"))?;
         let thresholds = Thresholds::load(&content.join("reputation-thresholds.json"))
             .map_err(|e| format!("reputation-thresholds.json: {e}"))?;
+        let items = item_content::ItemContent::load(&content.join("item-content.json"))
+            .map_err(|e| format!("item-content.json: {e}"))?;
         let snapshot = repository
             .snapshot(account)
             .map_err(|e| format!("Cannot read save: {e:?}"))?;
@@ -259,6 +269,7 @@ impl Session {
             repository,
             catalog,
             thresholds,
+            items,
             snapshot,
         })
     }
@@ -321,6 +332,59 @@ impl Session {
         )
         .map_err(map_write_error)?;
         Ok(())
+    }
+
+    /// Grant REP item/category unlocks and every Amy/story shop offer.
+    /// Returns how many distinct story definitions were newly offered.
+    fn unlock_all_parts(&mut self) -> Result<usize, String> {
+        let inventory = self
+            .items
+            .inventory()
+            .ok_or("item-content.json has no inventory catalog. Run setup once.")?;
+        let unlocks = self
+            .items
+            .purchase_offers()
+            .and_then(|o| o.item_unlocks())
+            .ok_or("item-content.json has no item unlocks. Run setup once.")?;
+        let before_story = unlocks
+            .story()
+            .unwrap_or(&[])
+            .iter()
+            .map(|(_, guid)| *guid)
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .filter(|guid| !item_unlocks::Policy::granted(&self.snapshot, guid))
+            .count();
+        if let Some(categories) = self.items.category_unlocks() {
+            self.snapshot = category_unlocks::Policy::ensure(
+                categories,
+                &self.repository,
+                self.account,
+                inventory,
+                self.snapshot.clone(),
+                now(),
+            )
+            .map_err(|e| format!("Category unlock write failed: {e:?}"))?;
+        }
+        self.snapshot = unlocks
+            .ensure(
+                &self.repository,
+                self.account,
+                inventory,
+                self.snapshot.clone(),
+                now(),
+            )
+            .map_err(|e| format!("REP part unlock write failed: {e:?}"))?;
+        self.snapshot = unlocks
+            .grant_all_story_for_operator(
+                &self.repository,
+                self.account,
+                inventory,
+                self.snapshot.clone(),
+                now(),
+            )
+            .map_err(|e| format!("Story part unlock write failed: {e:?}"))?;
+        Ok(before_story)
     }
 }
 

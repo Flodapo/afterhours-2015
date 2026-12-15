@@ -314,6 +314,73 @@ impl Policy {
         }
         Err(nfs_storage::Error::Conflict.into())
     }
+
+    /// Plan ownerless PURCHASABLE offers for every authored story grant that is
+    /// still missing. Used by the local save editor's unlock-all preset so Amy
+    /// chapter parts (suspension tuning, etc.) become buyable without rewriting
+    /// story mission progress.
+    pub fn all_story_operations(
+        &self,
+        snapshot: &Snapshot,
+        catalog: &InventoryCatalog,
+    ) -> Result<Vec<Op>, inventory::Error> {
+        let Some(story) = self.story.as_ref() else {
+            return Ok(Vec::new());
+        };
+        let mut missing = Vec::new();
+        let mut seen = BTreeSet::new();
+        for (_, guid) in story {
+            if !seen.insert(*guid) || Self::granted(snapshot, guid) {
+                continue;
+            }
+            missing.push((*guid, items::PURCHASABLE));
+        }
+        if missing.is_empty() {
+            return Ok(Vec::new());
+        }
+        inventory::collection(snapshot, catalog.bindings())?;
+        Self::insert(snapshot, catalog, missing)
+    }
+
+    /// Insert every missing story shop offer. Call only with the game and
+    /// server stopped (same contract as bank/REP operator writes).
+    pub fn grant_all_story_for_operator(
+        &self,
+        repository: &dyn InventoryRepository,
+        account: AccountId,
+        catalog: &InventoryCatalog,
+        mut snapshot: Snapshot,
+        now: Timestamp,
+    ) -> Result<Snapshot, inventory::Error> {
+        const NAMESPACE: u64 = crate::batch_ids::STORY_UNLOCK_RECONCILE;
+        if self.story.is_none() {
+            return Ok(snapshot);
+        }
+        for _ in 0..4 {
+            let ops = self.all_story_operations(&snapshot, catalog)?;
+            if ops.is_empty() {
+                return Ok(snapshot);
+            }
+            if snapshot.generation >= NAMESPACE {
+                return Err(nfs_storage::Error::Bounds.into());
+            }
+            match repository.apply(
+                account,
+                &Batch {
+                    id: NAMESPACE | snapshot.generation,
+                    expected_generation: snapshot.generation,
+                    ops,
+                },
+                now,
+            ) {
+                Ok(_) | Err(nfs_storage::Error::Conflict) => {
+                    snapshot = repository.snapshot(account)?
+                }
+                Err(e) => return Err(e.into()),
+            }
+        }
+        Err(nfs_storage::Error::Conflict.into())
+    }
 }
 
 #[cfg(test)]

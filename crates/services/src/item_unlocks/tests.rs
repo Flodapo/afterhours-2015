@@ -565,6 +565,33 @@ fn a_story_grant_is_an_ownerless_offer_buyable_only_once_granted() {
 }
 
 #[test]
+fn unlock_all_operator_grants_every_missing_story_offer_once() {
+    let repo = MemoryRepository::default();
+    let catalog = story_catalog();
+    let before = score(&repo, account(1), 0);
+    let policy = policy()
+        .with_story(&catalog, [(77, [4; 16]), (78, [4; 16])])
+        .unwrap();
+    assert!(!Policy::granted(&before, &[4; 16]));
+    let after = policy
+        .grant_all_story_for_operator(&repo, account(1), &catalog, before, Timestamp(9))
+        .unwrap();
+    assert!(Policy::granted(&after, &[4; 16]));
+    let again = policy
+        .grant_all_story_for_operator(&repo, account(1), &catalog, after.clone(), Timestamp(10))
+        .unwrap();
+    assert_eq!(again.generation, after.generation);
+    assert_eq!(
+        again
+            .items
+            .values()
+            .filter(|i| i.definition.0 == [4; 16] && i.state == items::PURCHASABLE)
+            .count(),
+        1
+    );
+}
+
+#[test]
 fn story_rows_follow_the_offer_contract_and_stay_apart_from_rep_unlocks() {
     let catalog = story_catalog();
     for rows in [

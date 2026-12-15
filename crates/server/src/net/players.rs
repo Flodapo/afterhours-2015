@@ -4241,11 +4241,13 @@ impl Listener for PlayerListener {
                 responses.len() + narrative_following.len(),
                 nfs_world::session::MAX_RPC_QUEUE.saturating_sub(self.outbound.rpcs.len()),
             ),
+            // Ambient producers stop at [`section_admit_limit`]; this client
+            // frame may still spend the reserved headroom (garage return,
+            // map travel, race leave) up to [`MAX_PENDING`].
             (
                 "sections",
                 section_slots,
-                self.section_admit_limit()
-                    .saturating_sub(self.outbound.sections.len()),
+                MAX_PENDING.saturating_sub(self.outbound.sections.len()),
             ),
             (
                 "entries",

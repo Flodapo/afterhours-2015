@@ -79,6 +79,10 @@ impl State {
         self.eligible.clear();
         self.reserved.clear();
     }
+    /// Whether map notification membership still differs from the last projection.
+    pub(in crate::net::players) fn has_pending_publications(&self) -> bool {
+        self.enabled != self.wanted
+    }
     /// The change the map still owes one notification; none while a level's
     /// held group carries it.
     fn pending(&self, site: Site) -> Option<bool> {
@@ -364,7 +368,13 @@ impl PlayerListener {
         }
         // Refresh eligibility even under backpressure, but defer publication.
         self.event_discovery.reserved.clear();
-        if !self.outbound.entries.is_empty() {
+        // Open-events can owe hundreds of map/start-volume updates. Do not
+        // publish while entries are waiting or the section lane is near its
+        // admit limit: those frames are needed for garage return and map
+        // travel (2026-12-15: garage enter refused while pending sections=31).
+        if !self.outbound.entries.is_empty()
+            || self.outbound.sections.len() + 2 >= self.section_admit_limit()
+        {
             return Ok(());
         }
         self.event_discovery.reserved = self.event_area_notifications();
@@ -372,6 +382,13 @@ impl PlayerListener {
             .saturating_sub(self.outbound.rpcs.len())
             .saturating_sub(self.scoring_state.held_rpcs.len())
             .saturating_sub(BATCH);
+        // Keep publishing slow while open-events is catching up so client
+        // garage/map frames are not starved for a long unlock burst.
+        let budget = if self.ai.open_events() {
+            budget.min(BATCH / 2)
+        } else {
+            budget
+        };
         if let Err(error) = self.publish_event_discovery(budget) {
             self.availability_failure("map notification publication", error);
         }
