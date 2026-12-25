@@ -457,8 +457,8 @@ pub(crate) mod tests {
             )
             .unwrap();
         // build01's invitation, then build02's (#409 round 37), then
-        // build03's (lane dualrace).
-        assert_eq!(senders.len(), 3);
+        // build03's (lane dualrace), then build04's.
+        assert_eq!(senders.len(), 4);
         assert_eq!(senders[0].objective, content.data.objective);
         assert_ne!(senders[1].objective, content.data.objective);
         assert_ne!(senders[2].objective, content.data.objective);
@@ -571,6 +571,13 @@ pub(crate) mod tests {
                     vec![(1, 562_631)],
                     (79, 21_758_796)
                 ),
+                // Build 04's movie: native end entity 1 event 13377931,
+                // completion entity 85 event 21758796.
+                (
+                    "cinematics/build05statedemogaragecompositestatesequence".to_owned(),
+                    vec![(1, 13_377_931)],
+                    (85, 21_758_796)
+                ),
             ]
         );
         let kept = progression
@@ -583,7 +590,8 @@ pub(crate) mod tests {
             [
                 (2_487_719_897_360_022_866, 150),
                 (0x2110_a3db_8e7a_aeae, 169),
-                (0x27fe_ee8e_500b_3981, 178)
+                (0x27fe_ee8e_500b_3981, 178),
+                (2_341_240_235_654_974_069, 189)
             ]
         );
     }
@@ -627,6 +635,10 @@ pub(crate) mod tests {
                 ),
                 (
                     "cinematics/build04statedemogaragecompositestatesequence".to_owned(),
+                    300.
+                ),
+                (
+                    "cinematics/build05statedemogaragecompositestatesequence".to_owned(),
                     300.
                 ),
             ]

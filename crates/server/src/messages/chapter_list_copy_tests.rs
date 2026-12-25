@@ -320,10 +320,46 @@ const EXPECTED: &[Chapter] = &[
     // build04 (lane dualrace; DRAFT STY-B3D-006): the 10 s `Obj01` delay
     // after Build 03's garage movie (0x270a5704593396bd) and invitation 681
     // (official flow 21 row 138631, 10,088 ms after the movie's completion).
+    // After that sprint: the 10 s `Obj02 Delay`, invitation
+    // `build_04_obj02_pho_invite_01`, and the two narrative sprints.
+    // After the second sprint: the 30 s `FMV Delay` and the out-driving
+    // garage invitation `build_04_pho_invitefmv_01`.
     Chapter {
-        delays: &[0x270a_5704_5933_96bd],
-        invitations: &["gameplay/progression/messages/build_04_obj01_pho_invite_01"],
+        delays: &[
+            0x270a_5704_5933_96bd,
+            2_484_388_747_740_154_721,
+            2_682_560_153_552_695_238,
+        ],
+        invitations: &[
+            "gameplay/progression/messages/build_04_obj01_pho_invite_01",
+            "gameplay/progression/messages/build_04_obj02_pho_invite_01",
+        ],
+        out_driving: &["gameplay/progression/messages/build_04_pho_invitefmv_01"],
+        story_events: &[
+            (
+                "gameplay/gamemodes/corex_sprintrace_02_nar",
+                0x228d_bcc9_dd2d_dd6c,
+            ),
+            (
+                "gameplay/gamemodes/sprint_race_036_nar",
+                2_730_773_353_479_766_353,
+            ),
+        ],
         ..Chapter::named("gameplay/progression/missionchapters/build04")
+    },
+    // build05: the 120 s `Obj02 Delay` after Build 04's garage movie
+    // (2675756082917878280), invitation `build_05_obj02_pho_invite_01` and
+    // the narrative `sprint_race_038_nar`. The 120 s `Obj05 Delay` after
+    // that sprint is held: its target-speed objective is not built.
+    Chapter {
+        delays: &[2_675_756_082_917_878_280],
+        held_delays: &[2_534_240_594_759_337_158],
+        invitations: &["gameplay/progression/messages/build_05_obj02_pho_invite_01"],
+        story_events: &[(
+            "gameplay/gamemodes/sprint_race_038_nar",
+            2_695_638_481_991_924_339,
+        )],
+        ..Chapter::named("gameplay/progression/missionchapters/build05")
     },
 ];
 

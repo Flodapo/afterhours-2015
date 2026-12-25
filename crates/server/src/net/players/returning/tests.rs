@@ -14,6 +14,8 @@ use nfs_world::{
     sequences::{Component, Definition, Layout, Sequences},
 };
 
+mod jump;
+
 fn request(scene: u16, participant: u16, selector: u16, method: u32) -> BitWriter {
     let mut payload = BitWriter::new();
     payload
@@ -64,41 +66,249 @@ fn transport_with_snapshot(players: &Players) -> nfs_world::session::Host {
     host
 }
 
+/// A driver in the garage's customization screen with a parked car, and
+/// everything a garage exit and return need, on constructed content.
+struct Garage {
+    players: Players,
+    population: Population,
+    content: GarageContent,
+    inventory: Inventory,
+    persona: u64,
+    participant: u16,
+    /// The startup scene, whose components are the participant's states.
+    scene: u16,
+    lifecycle: Lifecycle,
+    sequences: Sequences,
+    returns: Arrivals,
+    roles: crate::scene_roles::SceneRoles,
+    spawn_points: nfs_world::spawn_points::SpawnPoints,
+}
+
+fn garage() -> Garage {
+    let (mut population, mut players, vehicles, layout, items, _) =
+        crate::vehicle_content::population::tests::fixture();
+    let content = GarageContent {
+        vehicles,
+        layout: crate::vehicle_content::population::tests::world_layout(&layout),
+    };
+    let inventory = crate::vehicle_content::population::tests::inventory(items);
+    let persona = 101;
+    let player = players
+        .create(
+            HOST_SELECTOR as u8,
+            persona,
+            Request {
+                name: b"RoundTrip".to_vec(),
+                flag: false,
+                slot: 0,
+            },
+        )
+        .unwrap()
+        .unwrap()
+        .id;
+    let participant = players
+        .join(HOST_SELECTOR as u8, persona, player)
+        .unwrap()
+        .unwrap()
+        .id;
+    players
+        .create_actor(HOST_SELECTOR as u8, persona, participant)
+        .unwrap();
+    players.enable_player_manager().unwrap();
+    players.sync_player_views().unwrap();
+    let owner = Owner {
+        connection: HOST_SELECTOR as u8,
+        persona,
+        participant,
+    };
+    let car_owner = || crate::vehicle_content::population::Owner {
+        connection: owner.connection,
+        persona,
+        participant,
+    };
+    let mut startup = vec![sublevel::Kind::RpcReferences; 117];
+    startup[0] = sublevel::Kind::Noop;
+    let mut garage = vec![sublevel::Kind::Rpc; 28];
+    garage[0] = sublevel::Kind::Noop;
+    garage[24] = sublevel::Kind::RpcBool;
+    // The garage-zone (SpawnPoints) scene: field 1 the assignment, field 2
+    // the occupied flag.
+    let spawn_profile = [
+        sublevel::Kind::Noop,
+        sublevel::Kind::Rpc,
+        sublevel::Kind::RpcBool,
+    ];
+    let scenes = sublevel::Content::new(vec![
+        (5001, sublevel::Profile::new(false, &startup).unwrap()),
+        (5002, sublevel::Profile::new(false, &garage).unwrap()),
+        (5004, sublevel::Profile::new(false, &spawn_profile).unwrap()),
+    ])
+    .unwrap();
+    let creations = [5001, 5002, 5004]
+        .into_iter()
+        .enumerate()
+        .map(|(i, key)| {
+            sublevel::ordinary::creation(
+                i as u16 + 70,
+                key,
+                None,
+                Serial::new(0).unwrap(),
+                &sublevel::ordinary::unpopulated(scenes.profile(key).unwrap()).unwrap(),
+                &scenes,
+            )
+            .unwrap()
+        })
+        .collect();
+    players
+        .create_scenes(&[70, 71, 72], creations, &scenes)
+        .unwrap();
+    let records = players.objects().snapshot();
+    let mut spawn_points = nfs_world::spawn_points::SpawnPoints::default();
+    assert!(spawn_points.bind(&records, 5004).unwrap());
+    let mut lifecycle = Lifecycle::default();
+    lifecycle
+        .bind(&records, content.layout.item_scene_key, 5001)
+        .unwrap();
+    lifecycle.bind_exit(&records, 5001, 5002).unwrap();
+    lifecycle.bind_return(&records, 5001).unwrap();
+    let scene = players.objects().scene(5001).unwrap();
+    lifecycle.begin(participant).unwrap();
+    lifecycle.set_garage(inventory.slots.values()).unwrap();
+    lifecycle
+        .receive(request(scene, participant, 10, 3).span(), |p| {
+            p == participant
+        })
+        .unwrap();
+    lifecycle.take_garage_bindings();
+    lifecycle.finish_persistent(|_| true);
+    lifecycle.begin_progression(participant);
+    lifecycle.enter_garage_loading(participant);
+    let definition = |layout, local_index| Definition {
+        presentation: (layout == Layout::GarageEntry).then_some(Component {
+            scene_key: 5002,
+            index: 13,
+        }),
+        layout,
+        asset: Asset {
+            bundle: 30,
+            type_id: 42,
+            local_index,
+        },
+        manager: Component {
+            scene_key: content.layout.item_scene_key,
+            index: 3,
+        },
+        channel: Component {
+            scene_key: 5002,
+            index: 12,
+        },
+        embedded_bus: 2,
+    };
+    let entity_content = |d: Definition| {
+        Content::new(
+            vec![Catalog::new(30, &[(42, 3)]).unwrap()],
+            vec![(d.asset, d.layout.profile())],
+        )
+        .unwrap()
+    };
+    let waiting = definition(Layout::Waiting, 0);
+    let mut sequences = Sequences::new(waiting, entity_content(waiting)).unwrap();
+    let seq = sequences.start(&mut players, owner).unwrap().unwrap().id;
+    sequences
+        .poll(nfs_world::sequences::FALLBACK_MS, 1)
+        .unwrap();
+    sequences
+        .complete(
+            &players,
+            owner,
+            Completed {
+                sequence: seq,
+                participant,
+            },
+        )
+        .unwrap();
+    players.remove_entities(&[seq]).unwrap();
+    lifecycle.enter_customization(participant);
+    let initial = population
+        .spawn(
+            &mut players,
+            car_owner(),
+            inventory.clone(),
+            &content.vehicles,
+            &content.layout,
+            [0.; 3],
+        )
+        .unwrap();
+    for b in initial.bindings {
+        population
+            .acknowledge(&players, car_owner(), b.expected())
+            .unwrap();
+    }
+    let entry = definition(Layout::GarageEntry, 2);
+    let returns = Arrivals::returning(entry, entity_content(entry), 7500)
+        .unwrap()
+        .with_spline(spline::Definition {
+            asset: Asset {
+                bundle: 31,
+                type_id: 43,
+                local_index: 0,
+            },
+            catalog: Catalog::new(31, &[(43, 1)]).unwrap(),
+            flag: false,
+        })
+        .unwrap();
+    let dummy = Asset {
+        bundle: 1,
+        type_id: 1,
+        local_index: 0,
+    };
+    let roles = crate::scene_roles::SceneRoles {
+        level: b"test".to_vec(),
+        gameplay: content.layout.item_scene_key,
+        startup: 5001,
+        garage: 5002,
+        progression: 5003,
+        traffic: [0; 10],
+        customization_timer: dummy,
+        streaming_gate: dummy,
+        spawn_points: None,
+        free_roam: None,
+        bank: None,
+        seen_points: None,
+    };
+    Garage {
+        players,
+        population,
+        content,
+        inventory,
+        persona,
+        participant,
+        scene,
+        lifecycle,
+        sequences,
+        returns,
+        roles,
+        spawn_points,
+    }
+}
 // Spec: GAR-RET-001 (partly: three trips restore garage loading and stage the garage car; PageDown and its appearance are observed live)
 #[test]
 fn return_handlers_publish_valid_frames_restore_loading_and_allow_three_exits() {
     crate::net::players::test_wire::with_native_padding(|| {
-        let (mut population, mut players, vehicles, layout, items, _) =
-            crate::vehicle_content::population::tests::fixture();
-        let content = GarageContent {
-            vehicles,
-            layout: crate::vehicle_content::population::tests::world_layout(&layout),
-        };
-        let inventory = crate::vehicle_content::population::tests::inventory(items);
-        let persona = 101;
-        let player = players
-            .create(
-                HOST_SELECTOR as u8,
-                persona,
-                Request {
-                    name: b"RoundTrip".to_vec(),
-                    flag: false,
-                    slot: 0,
-                },
-            )
-            .unwrap()
-            .unwrap()
-            .id;
-        let participant = players
-            .join(HOST_SELECTOR as u8, persona, player)
-            .unwrap()
-            .unwrap()
-            .id;
-        players
-            .create_actor(HOST_SELECTOR as u8, persona, participant)
-            .unwrap();
-        players.enable_player_manager().unwrap();
-        players.sync_player_views().unwrap();
+        let Garage {
+            mut players,
+            mut population,
+            content,
+            inventory,
+            persona,
+            participant,
+            scene,
+            mut lifecycle,
+            mut sequences,
+            mut returns,
+            roles,
+            mut spawn_points,
+        } = garage();
         let owner = Owner {
             connection: HOST_SELECTOR as u8,
             persona,
@@ -109,157 +319,7 @@ fn return_handlers_publish_valid_frames_restore_loading_and_allow_three_exits() 
             persona,
             participant,
         };
-        let mut startup = vec![sublevel::Kind::RpcReferences; 117];
-        startup[0] = sublevel::Kind::Noop;
-        let mut garage = vec![sublevel::Kind::Rpc; 28];
-        garage[0] = sublevel::Kind::Noop;
-        garage[24] = sublevel::Kind::RpcBool;
-        // The garage-zone (SpawnPoints) scene: field 1 the assignment, field 2
-        // the occupied flag.
-        let spawn_profile = [
-            sublevel::Kind::Noop,
-            sublevel::Kind::Rpc,
-            sublevel::Kind::RpcBool,
-        ];
-        let scenes = sublevel::Content::new(vec![
-            (5001, sublevel::Profile::new(false, &startup).unwrap()),
-            (5002, sublevel::Profile::new(false, &garage).unwrap()),
-            (5004, sublevel::Profile::new(false, &spawn_profile).unwrap()),
-        ])
-        .unwrap();
-        let creations = [5001, 5002, 5004]
-            .into_iter()
-            .enumerate()
-            .map(|(i, key)| {
-                sublevel::ordinary::creation(
-                    i as u16 + 70,
-                    key,
-                    None,
-                    Serial::new(0).unwrap(),
-                    &sublevel::ordinary::unpopulated(scenes.profile(key).unwrap()).unwrap(),
-                    &scenes,
-                )
-                .unwrap()
-            })
-            .collect();
-        players
-            .create_scenes(&[70, 71, 72], creations, &scenes)
-            .unwrap();
-        let records = players.objects().snapshot();
-        let mut spawn_points = nfs_world::spawn_points::SpawnPoints::default();
-        assert!(spawn_points.bind(&records, 5004).unwrap());
         let zone = spawn_points.bindings().unwrap();
-        let mut lifecycle = Lifecycle::default();
-        lifecycle
-            .bind(&records, content.layout.item_scene_key, 5001)
-            .unwrap();
-        lifecycle.bind_exit(&records, 5001, 5002).unwrap();
-        lifecycle.bind_return(&records, 5001).unwrap();
-        let scene = players.objects().scene(5001).unwrap();
-        lifecycle.begin(participant).unwrap();
-        lifecycle.set_garage(inventory.slots.values()).unwrap();
-        lifecycle
-            .receive(request(scene, participant, 10, 3).span(), |p| {
-                p == participant
-            })
-            .unwrap();
-        lifecycle.take_garage_bindings();
-        lifecycle.finish_persistent(|_| true);
-        lifecycle.begin_progression(participant);
-        lifecycle.enter_garage_loading(participant);
-        let definition = |layout, local_index| Definition {
-            presentation: (layout == Layout::GarageEntry).then_some(Component {
-                scene_key: 5002,
-                index: 13,
-            }),
-            layout,
-            asset: Asset {
-                bundle: 30,
-                type_id: 42,
-                local_index,
-            },
-            manager: Component {
-                scene_key: content.layout.item_scene_key,
-                index: 3,
-            },
-            channel: Component {
-                scene_key: 5002,
-                index: 12,
-            },
-            embedded_bus: 2,
-        };
-        let entity_content = |d: Definition| {
-            Content::new(
-                vec![Catalog::new(30, &[(42, 3)]).unwrap()],
-                vec![(d.asset, d.layout.profile())],
-            )
-            .unwrap()
-        };
-        let waiting = definition(Layout::Waiting, 0);
-        let mut sequences = Sequences::new(waiting, entity_content(waiting)).unwrap();
-        let seq = sequences.start(&mut players, owner).unwrap().unwrap().id;
-        sequences
-            .poll(nfs_world::sequences::FALLBACK_MS, 1)
-            .unwrap();
-        sequences
-            .complete(
-                &players,
-                owner,
-                Completed {
-                    sequence: seq,
-                    participant,
-                },
-            )
-            .unwrap();
-        players.remove_entities(&[seq]).unwrap();
-        lifecycle.enter_customization(participant);
-        let initial = population
-            .spawn(
-                &mut players,
-                car_owner(),
-                inventory.clone(),
-                &content.vehicles,
-                &content.layout,
-                [0.; 3],
-            )
-            .unwrap();
-        for b in initial.bindings {
-            population
-                .acknowledge(&players, car_owner(), b.expected())
-                .unwrap();
-        }
-        let entry = definition(Layout::GarageEntry, 2);
-        let mut returns = Arrivals::returning(entry, entity_content(entry), 7500)
-            .unwrap()
-            .with_spline(spline::Definition {
-                asset: Asset {
-                    bundle: 31,
-                    type_id: 43,
-                    local_index: 0,
-                },
-                catalog: Catalog::new(31, &[(43, 1)]).unwrap(),
-                flag: false,
-            })
-            .unwrap();
-        let dummy = Asset {
-            bundle: 1,
-            type_id: 1,
-            local_index: 0,
-        };
-        let roles = crate::scene_roles::SceneRoles {
-            level: b"test".to_vec(),
-            gameplay: content.layout.item_scene_key,
-            startup: 5001,
-            garage: 5002,
-            progression: 5003,
-            traffic: [0; 10],
-            customization_timer: dummy,
-            streaming_gate: dummy,
-            spawn_points: None,
-            free_roam: None,
-            bank: None,
-            seen_points: None,
-        };
         let mut ghosts = BTreeMap::new();
         let mut presence = nfs_world::garage::presence::Presence::default();
         let count = players.objects().len();

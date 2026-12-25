@@ -192,7 +192,9 @@ fn installed_chapter_senders_and_their_delay_objectives_resolve() {
     // 907, lane trials, DRAFT STY-B02-010) makes 19; build03's `Obj01_Gymkhana`
     // (flat 444) and combined objective (flat 309) invitations (DRAFT
     // STY-B03-001 and STY-B03-003) make 21; build04's first invitation
-    // (flat 681, lane dualrace, DRAFT STY-B3D-006) makes 22.
+    // (flat 681, lane dualrace, DRAFT STY-B3D-006) makes 22; build04's
+    // Obj02 invitation (hash 1159089261) makes 23; build05's first sprint
+    // invitation (hash 667443821, flat 181) makes 24.
     assert!(sent.iter().any(
         |&(_, objective, manager)| objective == 2_790_938_272_479_611_464 && manager == normal
     ));
@@ -204,10 +206,12 @@ fn installed_chapter_senders_and_their_delay_objectives_resolve() {
         ),
         (20_158_078, crate::messages::chapters::build03::OBJ03),
         (284_735_212, crate::messages::chapters::build04::OBJ01),
+        (1_159_089_261, crate::messages::chapters::build04::OBJ02),
+        (667_443_821, crate::messages::chapters::build05::OBJ02),
     ] {
         assert!(sent.contains(&(hash, objective, normal)), "{objective}");
     }
-    assert_eq!(sent.len(), 22);
+    assert_eq!(sent.len(), 24);
     // The gated reminders: unconnected overrides, RandomFloat(1200, 1800),
     // gate = objective active and one of its invitations read.
     let reminders = index

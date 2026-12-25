@@ -16,7 +16,7 @@ The tagged car-ownership and garage-upgrade guides carry the October garage runs
 
 | What to review | Specs |
 | --- | --- |
-| Opening the saved garage and taking the same car out and back | [Saved garage](garage/garage-scene.feature) · [Exit Garage](garage/garage-exit.feature) · [Roll-out and driving HUD](garage/exit-teleport-and-arrive.feature) · [Entrance prompt](garage/spawn-points-and-entrance-prompt.feature) · [PageDown return](garage/return-to-garage.feature) |
+| Opening the saved garage and taking the same car out and back | [Saved garage](garage/garage-scene.feature) · [Exit Garage](garage/garage-exit.feature) · [Roll-out and driving HUD](garage/exit-teleport-and-arrive.feature) · [Entrance prompt](garage/spawn-points-and-entrance-prompt.feature) · [PageDown return](garage/return-to-garage.feature) · [Jump to Garage](garage/jump-to-garage.feature) (draft awaiting owner approval) |
 | What the driver sees and can do on the road | [Car movement](vehicle/driving-movement.feature) · [Own-car minimap marker](freeroam/world-activation.feature) · [Nitrous](vehicle/nitrous.feature) · [Crash recovery](vehicle/crash-and-reset.feature) |
 | Who else is on the road | [Traffic](traffic/ambient-traffic.feature) · [Traffic amount and limits](traffic/amounts-and-car-limit.feature) · [Roaming rivals](rivals/roaming-rivals.feature) |
 | Music and map destinations | [Music heard in the client](evidence/driving-client-observations.md) · [Level order needed for audio](world/level-loading.feature) · [Travel to Roadrunning](garage/departure-choice-and-map-travel.feature) |
@@ -168,6 +168,8 @@ These files cover the remaining released server operations and the underlying ru
 - [Open Build 03 with the story gymkhana](story/build-03-gymkhana.feature) (draft awaiting owner approval)
 - [Turn Build 03's race switches on at Amy's invitation and off at each race win](story/build-03-race-markers.feature) (draft awaiting owner approval)
 - [Complete Build 03's combined Sprint 037 / Touge 010 objective and reach the Build 03 garage movie](story/build-03-dual-race.feature) (draft awaiting owner approval)
+- [Open Build 04 with Amy's first two sprints and garage movie](story/build-04-sprints.feature) (draft awaiting owner approval)
+- [Open Build 05 with Amy's first sprint](story/build-05-sprint.feature) (draft awaiting owner approval)
 - [Play and complete an earned chapter-end garage sequence](story/chapter-end-garage-video.feature)
 - [Open Crew 01 after the Style Diner mission](story/crew-01-chapter-start.feature)
 - [Advance only eligible story objectives](story/objectives-and-timed-steps.feature)

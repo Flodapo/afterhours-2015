@@ -42,9 +42,10 @@ impl Cursor {
     }
 
     /// [`Self::select`], passing over racers `available` refuses: it is asked
-    /// in the native order, with whether the grid place takes this racer
-    /// only, until it accepts one. A place where it accepts nobody takes the
-    /// racer the native order gives it.
+    /// in the native order until it accepts one, with whether the event has
+    /// no racer to spare for the place (a story race that names its racers).
+    /// A place where it accepts nobody takes the racer the native order gives
+    /// it.
     pub fn select_where(
         &mut self,
         content: &Content,
@@ -61,7 +62,7 @@ impl Cursor {
             let mut selected = *order.first().ok_or(Error::Bound)?;
             for &index in &order {
                 let persona = &content.roster.personas[spawn.personas[index]];
-                if available(persona, spawn.personas.len() == 1)? {
+                if available(persona, spawn.personas.len() <= content.roster.spawns.len())? {
                     selected = index;
                     break;
                 }
@@ -235,6 +236,16 @@ impl Content {
 
     pub fn roster(&self) -> &Roster {
         &self.roster
+    }
+
+    #[cfg(test)]
+    pub(crate) fn vehicles(&self) -> &vehicle_content::Content {
+        &self.vehicles
+    }
+
+    #[cfg(test)]
+    pub(crate) fn presets(&self) -> &[Arc<Collection>] {
+        &self.presets
     }
 
     /// Remove this story roster at mode shutdown. Validate every retained

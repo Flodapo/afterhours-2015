@@ -149,16 +149,28 @@ impl PlayerListener {
             .then(|| self.presentation_due(participant))
             .flatten();
             let presenting = release.is_some();
+            // A relocation hides the garage-zone flag. Once free roam has
+            // already been presented, a later pass can find the driver still
+            // marked presented while the zone is blocked: occupancy arrived
+            // during the relocation, and the client does not report it again.
+            // Restore the flag only after that presentation. Raising it
+            // earlier would show Enter Garage before the driving context.
+            let resume_zone = active.contains(&participant)
+                && !suspended
+                && self.free_roam_presented.contains(&participant)
+                && self.spawn_points.subscribed(participant)
+                && !self.spawn_points.presentation_ready(participant);
             // AliveState and the driving context must have reached the client
             // before the garage-zone notification can trigger its prompt.
             // Prepare this on a clone so queue pressure retains the gate.
             let mut spawn_points = self.spawn_points.clone();
-            let spawn_presence =
-                if (presenting || suspended) && spawn_points.subscribed(participant) {
-                    spawn_points.set_presentation_ready(participant, !suspended)?
-                } else {
-                    None
-                };
+            let spawn_presence = if (presenting || suspended || resume_zone)
+                && spawn_points.subscribed(participant)
+            {
+                spawn_points.set_presentation_ready(participant, !suspended)?
+            } else {
+                None
+            };
             if presenting && self.free_roam_presented.len() >= MAX_WORLD_CARS {
                 return Err(replication::Error::Bound);
             }
@@ -243,10 +255,16 @@ impl PlayerListener {
                 self.free_roam_presented.insert(participant);
                 self.alive_released_ms.remove(&participant);
             }
-            if presenting || suspended {
-                self.outbound.extend_rpcs(
-                    spawn_presence.map(nfs_world::participants::HostRpc::SpawnOccupied),
-                );
+            if presenting || suspended || resume_zone {
+                if let Some(flag) = spawn_presence {
+                    tracing::info!(
+                        participant,
+                        enabled = flag.enabled,
+                        "garage entrance prompt follows the driving context"
+                    );
+                    self.outbound
+                        .extend_rpcs([nfs_world::participants::HostRpc::SpawnOccupied(flag)]);
+                }
                 self.spawn_points = spawn_points;
             }
         }

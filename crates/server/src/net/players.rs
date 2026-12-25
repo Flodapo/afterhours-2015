@@ -299,6 +299,8 @@ pub(super) struct PlayerListener {
     pending_binding_refreshes: VecDeque<(u64, u16)>,
     /// Garage returns whose teardown and staging wait for their world time.
     pending_returns: VecDeque<returning::PendingReturn>,
+    /// Accepted Jump to Garage requests (`returning::jump`).
+    garage_jumps: Vec<returning::jump::Jump>,
     /// World ms until which the client's calls are logged (a return began).
     return_trace_until: u64,
     /// Sections waiting in the world session's replication queue, set by the
@@ -1403,6 +1405,7 @@ impl PlayerListener {
             speedwall_unsent: None,
             pending_binding_refreshes: VecDeque::new(),
             pending_returns: VecDeque::new(),
+            garage_jumps: Vec::new(),
             return_trace_until: 0,
             session_backlog: 0,
             world_tick: None,
@@ -2009,6 +2012,7 @@ impl Listener for PlayerListener {
         let mut map_confirmations = BTreeSet::new();
         let mut returns = self.returns.clone();
         let mut completed_returns = Vec::new();
+        let mut garage_jumps = Vec::new();
         let mut scheduled_teleports = Vec::new();
         let mut scheduled_binding_refreshes = Vec::new();
         let mut scheduled_returns = Vec::new();
@@ -2278,6 +2282,13 @@ impl Listener for PlayerListener {
                     .iter_mut()
                     .any(|pending| pending.confirm(&players, self.persona, &message))
                 {
+                    continue;
+                }
+                // The same signal with no return under way: Jump to Garage.
+                if let Some(participant) =
+                    self.garage_jump_signal(&players, &logic_ghosts, &message)
+                {
+                    garage_jumps.push(participant);
                     continue;
                 }
                 // The client played the arrive sequence: stop it (E101, E742).
@@ -4409,17 +4420,7 @@ impl Listener for PlayerListener {
             ));
         }
         for (participant, removed) in completed_returns {
-            self.pending_spawns
-                .retain(|s| s.notification.participant != participant);
-            self.pending_settled.retain(|(_, p)| *p != participant);
-            self.held_glass.remove(&participant);
-            self.spawn_settled.remove(&participant);
-            self.pending_teleports
-                .retain(|(_, n, _)| n.vehicle != removed);
-            self.pending_binding_refreshes
-                .retain(|(_, p)| *p != participant);
-            self.pending_returns
-                .retain(|r| r.participant != participant);
+            self.world_car_taken(participant, removed);
             tracing::info!(
                 participant,
                 world_car = removed,
@@ -4429,6 +4430,9 @@ impl Listener for PlayerListener {
         self.pending_binding_refreshes
             .extend(scheduled_binding_refreshes);
         self.pending_returns.extend(scheduled_returns);
+        for participant in garage_jumps {
+            self.request_garage_jump(participant);
+        }
         if return_trace {
             self.return_trace_until = self.world_ms.saturating_add(returning::RETURN_TRACE_MS);
         }

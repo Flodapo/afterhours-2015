@@ -147,11 +147,14 @@ pub const OUT_DRIVING_COMPOSITE: &str = chapters::build01::CHAPTER.name;
 /// Medium flow 21 invitation 804 at row 53974, read at 61410) and build03
 /// (BuildFMV04, sequence `build04statedemogaragecompositestatesequence`,
 /// field 178; official flow 21 invitation 200 at row 115534, read at 117020;
-/// lane dualrace).
-pub const OUT_DRIVING_COMPOSITES: [&str; 3] = [
+/// lane dualrace) and build04 (BuildFMV05, sequence
+/// `build05statedemogaragecompositestatesequence`, field 189; out-driving
+/// invitation hash 1451880286).
+pub const OUT_DRIVING_COMPOSITES: [&str; 4] = [
     OUT_DRIVING_COMPOSITE,
     chapters::build02::CHAPTER.name,
     chapters::build03::CHAPTER.name,
+    chapters::build04::CHAPTER.name,
 ];
 pub const ACTIVE_INVITATIONS: [&str; chapters::count!(invitations)] =
     chapters::join!(invitations, "");
@@ -1035,6 +1038,10 @@ mod build02_fmv_delay_tests;
 pub(crate) mod build03_dual_race_tests;
 #[cfg(test)]
 pub(crate) mod build03_opening_tests;
+#[cfg(test)]
+mod build04_tests;
+#[cfg(test)]
+mod build05_tests;
 #[cfg(test)]
 mod chapter_list_copy_tests;
 #[cfg(test)]

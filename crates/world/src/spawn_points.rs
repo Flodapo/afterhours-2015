@@ -108,6 +108,10 @@ impl SpawnPoints {
             .iter()
             .any(|p| !self.presentation_blocked.contains(p))
     }
+    /// Whether this participant's occupancy can raise the entrance prompt.
+    pub fn presentation_ready(&self, participant: u16) -> bool {
+        self.subscribed(participant) && !self.presentation_blocked.contains(&participant)
+    }
     /// Gate this participant's contribution to the scene notification while
     /// retaining current zone reports. The caller publishes returned changes
     /// in order with its lifecycle transition. Readiness alone never invents

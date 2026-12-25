@@ -1205,15 +1205,32 @@ impl Lifecycle {
             }
             _ => return Ok(Some(Outcome::Unsupported)),
         }
-        *stage = Stage::ReturningToGarage;
+        self.returned_requests.push(participant);
+        Ok(Some(Outcome::Advanced(self.enter_return(r, participant))))
+    }
+    /// The calls that take a driving participant to the return sequence.
+    fn enter_return(&mut self, r: ReturnBindings, participant: u16) -> Vec<Notification> {
+        self.stages.insert(participant, Stage::ReturningToGarage);
         let mut path = vec![r.free_roam];
         path.extend(r.preparing);
         path.push(r.sequence);
         self.membership.path(participant, &path);
-        self.returned_requests.push(participant);
-        Ok(Some(Outcome::Advanced(
-            r.entering(participant, self.bindings.zip(self.garage)),
-        )))
+        r.entering(participant, self.bindings.zip(self.garage))
+    }
+    /// Jump to Garage: a return from anywhere in free roam, which the client
+    /// begins without the garage zone's request. The same calls take the
+    /// participant through it, and [`Self::returned_to_garage`] ends it.
+    pub fn jump_to_garage(&mut self, participant: u16) -> Outcome {
+        let Some(r) = self.returning else {
+            return Outcome::Unsupported;
+        };
+        match self.stages.get(&participant) {
+            Some(Stage::FreeRoam | Stage::ReturnPrompted) => {
+                Outcome::Advanced(self.enter_return(r, participant))
+            }
+            Some(Stage::ReturningToGarage) => Outcome::Repeated,
+            _ => Outcome::Unsupported,
+        }
     }
     /// Garage exit and world entry (E747). `Ok(None)` is "not an exit route".
     fn exit_route(

@@ -1048,6 +1048,79 @@ fn free_roam_map_travel_moves_the_owned_car_and_waits_for_the_shared_arrival() {
     assert!(h.flags(1)[3..].iter().all(|flag| released.contains(flag)));
 }
 
+/// Map travel to the garage spawn drops the car in the entrance box while
+/// the relocation still owns the driving context (OBSERVED a5beefd2
+/// 21:41:59: spawn enter `flag=None` at the garage locator, then free roam
+/// at 21:42:08 with no occupied flag). The prompt has to follow once free
+/// roam presents again: the client does not report the same occupancy twice.
+#[test]
+fn map_travel_into_the_garage_zone_raises_the_entrance_prompt() {
+    let mut h = Harness::new();
+    configure(&mut h);
+    let p = h.participant;
+    super::selection::select(&mut h, 1000);
+    super::selection::abandon(&mut h, 4600);
+    let assign = garage_zone(&mut h);
+    let request = map_request(&h);
+    let mut sent = Vec::new();
+    zone_pass(&mut h, 5000, vec![request.clone(), request], &mut sent);
+    assert_eq!(h.listener.event_state.map_travel_car(p), Some(h.car));
+    for now in [5100, 5200, 5300, 5400] {
+        zone_pass(&mut h, now, vec![], &mut sent);
+    }
+    h.listener.due_teleport(5400).unwrap();
+    let x = h.listener.participants.exit_bindings().unwrap();
+    let client = |endpoint: Endpoint, method| {
+        rpc(&[endpoint.scene, p], endpoint.selector, method, &[(0, 7)])
+    };
+    let ack = client(x.state_77, 3);
+    let ready = client(x.ready_request, 0);
+    zone_pass(&mut h, 5450, vec![ack.clone(), ready.clone()], &mut sent);
+    h.listener.teleport_sent();
+    zone_pass(&mut h, 5500, vec![ready.clone(), ack], &mut sent);
+    let arrived = zone_pass(&mut h, 5600, vec![ready], &mut sent);
+    let seq = arrived
+        .entries
+        .iter()
+        .flat_map(|e| &e.0.records)
+        .find_map(|r| {
+            matches!(
+                r.initial,
+                Some(nfs_world::replication::Initial::Entity { .. })
+            )
+            .then_some(r.id)
+        })
+        .unwrap();
+    assert_eq!(h.listener.participants.stage(p), Some(Stage::Relocating));
+    // The teleport places the car in the entrance; the client reports it
+    // while the arrival sequence still runs.
+    let report = crate::net::players::test_wire::zone_report(assign, p, REQUEST, 1);
+    let during = h
+        .listener
+        .spawn_points
+        .receive(report.span(), |id| id == p)
+        .unwrap()
+        .unwrap();
+    assert!(
+        during.is_none(),
+        "the prompt stays hidden until free roam presents"
+    );
+    let complete = h.completed(seq);
+    zone_pass(&mut h, 5700, vec![complete], &mut sent);
+    for now in [5800, 5900, 6000] {
+        zone_pass(&mut h, now, vec![], &mut sent);
+    }
+    assert_eq!(h.listener.participants.stage(p), Some(Stage::FreeRoam));
+    assert!(
+        sent.iter()
+            .any(|rpc| matches!(rpc, HostRpc::SpawnOccupied(flag) if flag.enabled)),
+        "free roam after the travel raises the Enter Garage prompt: {:?}",
+        sent.iter()
+            .filter(|rpc| matches!(rpc, HostRpc::SpawnOccupied(_)))
+            .collect::<Vec<_>>()
+    );
+}
+
 // Proposal: specs/proposals/map-travel-destinations.md, MAP-DEST-PLACE-001.
 // A story place is no event start: its site is unknown to the event catalog.
 // The host steps are those of the official travel to the Speed place

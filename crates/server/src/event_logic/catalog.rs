@@ -142,6 +142,14 @@ impl Catalog {
     pub fn iter(&self) -> impl Iterator<Item = &Content> {
         self.events.values().map(Arc::as_ref)
     }
+    /// Another event beside those already held. Constructed tests use it to
+    /// lend that event's cars; the identity must differ.
+    #[cfg(test)]
+    pub(crate) fn and(mut self, content: Content) -> Self {
+        let id = content.record_id();
+        self.events.insert(id, Arc::new(content));
+        self
+    }
     pub fn at_start(&self, endpoint: Endpoint) -> Option<&Content> {
         self.get(*self.starts.get(&endpoint)?)
     }

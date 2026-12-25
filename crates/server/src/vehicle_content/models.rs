@@ -58,7 +58,8 @@ pub enum Claim {
     Police,
     /// An event opponent whose grid place other racers can take.
     Opponent,
-    /// The one racer a grid place is written for: a story rival's own car.
+    /// A racer the event is written for, a story rival: nobody else can
+    /// take the grid place.
     Authored,
 }
 

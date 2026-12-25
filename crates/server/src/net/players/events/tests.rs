@@ -17,6 +17,7 @@ mod catalog;
 mod departures;
 mod finish_bank;
 mod flow;
+mod garage_jump;
 mod installed;
 mod outro;
 mod peer_actions;

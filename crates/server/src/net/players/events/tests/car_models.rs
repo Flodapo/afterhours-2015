@@ -376,6 +376,53 @@ fn a_story_rival_gets_its_own_car_after_ordinary_races_used_their_share() {
     assert_eq!(start.grid(), [racer(0, 1)]);
 }
 
+/// Late in a session a story race can come up of which the client has no car
+/// at all: its racers then drive cars of other events. (Installed: sprint
+/// 040's story race has two racers for its two places.)
+// Spec: AI-CAR-LOAD-005 (partly: no car of this event is loaded)
+#[test]
+fn a_race_borrows_loaded_cars_from_other_events() {
+    let mut start = Start::new(&[1, 2, 3, 4], &[&[0], &[1]]);
+    // The grid's two racers are the only ones of this event. Cars 3 and 4
+    // stay among the vehicles so another event can lend them.
+    {
+        let own = start.h.content.ai().unwrap();
+        let mut roster = own.roster().clone();
+        roster.personas.truncate(2);
+        roster.pacing_skills.truncate(2);
+        let trimmed = crate::event_ai::Content::prepared(
+            roster,
+            own.vehicles().clone(),
+            own.presets()[..2].to_vec(),
+        )
+        .unwrap();
+        let content = fixture::ai_content(trimmed);
+        start.h.listener.events = Some(Arc::new(content.clone().into()));
+        start.h.content = Arc::new(content);
+    }
+    start.use_up_models(&[3, 4], Claim::Authored);
+    start.load_everything();
+    // Without another event's racers the start can only wait.
+    start.accept();
+    assert!(start.waiting() && !start.racing());
+    let everyone = ai::harness_cars(&[1, 2, 3, 4], &[&[2], &[3]], |ai| {
+        fixture::ai_content_with(ai, |event| {
+            event.game_mode_id = "constructed/sprint_other".into();
+        })
+    });
+    let catalog = event_logic::catalog::Catalog::from(start.h.content.as_ref().clone())
+        .and(everyone.content.as_ref().clone());
+    start.h.listener.events = Some(Arc::new(catalog));
+    start.run(vec![]);
+    assert!(start.racing() && !start.waiting());
+    let grid = start.grid();
+    assert_eq!(grid.len(), 2);
+    assert!(
+        grid.iter().all(|(_, car)| *car == 3 || *car == 4),
+        "{grid:?}"
+    );
+}
+
 /// OBSERVED 2026-12-15 (circuit 005) and 2026-12-25: the client never loaded
 /// the model. The server may then send nothing that needs it, however long
 /// the driver waits, and the driver can still walk away or try again.
@@ -404,7 +451,8 @@ fn a_grid_larger_than_the_loaded_cars_shares_them_evenly() {
     let everyone: Vec<usize> = (0..cars.len()).collect();
     let places = vec![everyone.as_slice(); 11];
     let mut start = Start::new(&cars, &places);
-    start.use_up_models(&[4, 5, 6], Claim::Opponent);
+    // Eleven places and eleven racers: each of them is written for the race.
+    start.use_up_models(&[4, 5, 6], Claim::Authored);
     start.load_everything();
     start.accept();
     assert!(start.racing() && !start.blocked && start.asked.is_empty());
@@ -430,10 +478,20 @@ fn every_installed_event_has_loaded_cars_in_one_session() {
     let Some(mut installed) = crate::event_logic::installed_tests::installed() else {
         return;
     };
+    let everything = {
+        let mut contents = Vec::new();
+        for mode in request::PLAYABLE_MODES {
+            let ids = installed.family(mode);
+            let prepared = installed.prepare(&ids.iter().map(String::as_str).collect::<Vec<_>>());
+            contents.extend(prepared.contents().cloned());
+        }
+        event_logic::catalog::Catalog::new(contents, &installed.roster).unwrap()
+    };
     let startup = Registry::default()
         .prepare(&["constructed/gameplay"])
         .unwrap();
     let mut listener = PlayerListener::new(100);
+    listener.events = Some(Arc::new(everything));
     listener.population = Some(Population::new(&startup.messages).unwrap());
     let registry = |listener: &PlayerListener| -> Registry {
         listener

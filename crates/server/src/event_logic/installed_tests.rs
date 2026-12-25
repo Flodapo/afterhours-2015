@@ -556,7 +556,10 @@ fn opening_story_events_prepare_with_their_own_result_reporters() {
     // EventAndGate #103, any result) and `Obj03 Time Trial`
     // (time_trial_042_nar) make 16 (#409 round 37 trials); build03's
     // `Obj01_Gymkhana` (gymkhana_022_nar, DRAFT STY-B03-002; official flow 21
-    // root 8013) makes 17. The exact
+    // root 8013) makes 17; build04's `Obj01 Sprint race`
+    // (corex_sprintrace_02_nar, any result) and `Obj02 Sprint race`
+    // (sprint_race_036_nar, first place) make 19; build05's
+    // `Obj02 Sprint Race` (sprint_race_038_nar, first place) makes 20. The exact
     // (event, objective) pairs, so that a missing or an unintended reporter
     // fails by name; a new chapter event adds its own pair here.
     let mut pairs = selected.to_vec();
@@ -629,6 +632,18 @@ fn opening_story_events_prepare_with_their_own_result_reporters() {
         (
             "gameplay/gamemodes/touge_014_nar",
             2_675_938_798_991_808_773,
+        ),
+        (
+            "gameplay/gamemodes/corex_sprintrace_02_nar",
+            crate::messages::chapters::build04::OBJ01,
+        ),
+        (
+            "gameplay/gamemodes/sprint_race_036_nar",
+            crate::messages::chapters::build04::OBJ02,
+        ),
+        (
+            "gameplay/gamemodes/sprint_race_038_nar",
+            crate::messages::chapters::build05::OBJ02,
         ),
     ];
     expected.sort_unstable();

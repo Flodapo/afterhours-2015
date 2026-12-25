@@ -170,10 +170,7 @@ pub(crate) fn installed_build03_garage_movie_follows_the_combined_objective() {
             .any(|id| *id == FMV_DELAY)
     );
     assert!(OUT_DRIVING.contains(&FMV_INVITATION));
-    assert_eq!(
-        OUT_DRIVING_COMPOSITES.last(),
-        Some(&chapters::build03::CHAPTER.name)
-    );
+    assert!(OUT_DRIVING_COMPOSITES.contains(&chapters::build03::CHAPTER.name));
     let Some(mut index) = open() else {
         return;
     };

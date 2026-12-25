@@ -10,12 +10,13 @@
 //! such a frame holds every later one of the session, the race and its exit
 //! included. A client with room loads a full grid in well under a second.
 //!
-//! An ordinary event has 17 to 27 eligible racers for its 3 to 7 places
-//! (READ, installed sprints and circuits). While the session may ask for more
-//! models the grid is the native one; after that it is filled with eligible
-//! racers whose cars the client has. A racer that still has no car (a story
-//! rival, or too few loaded) drives another racer's. With no car loaded at
-//! all the start keeps waiting and the driver keeps driving.
+//! An ordinary event has 16 to 28 eligible racers for its 1 to 7 places
+//! (READ, installed events). While the session may ask for more models the
+//! grid is the native one; after that it is filled with eligible racers whose
+//! cars the client has. A story race names its racers, and those may ask for
+//! more models than others. A racer that still has no car drives another
+//! racer's. With no car loaded at all the start keeps waiting and the driver
+//! keeps driving.
 use super::*;
 use crate::{
     event_ai::{Selection, StandIn},
@@ -299,28 +300,11 @@ impl PlayerListener {
         if loading && waited_ms < PATIENCE_MS {
             return Ok(None);
         }
-        // Another racer of this event first, then a roaming rival; a car the
-        // grid already has only when there is no other.
-        let mut spare: Vec<StandIn> = Vec::new();
-        let mut shared: Vec<StandIn> = Vec::new();
-        let roster = (0..personas.len()).filter_map(|persona| ai.stand_in(persona));
-        let roaming = self
-            .rival_content
-            .iter()
-            .flat_map(|content| content.stand_ins());
-        for car in roster.chain(roaming) {
-            if !ready(&car.provider)? {
-                continue;
-            }
-            if driven.insert(car.provider.preset.vehicle) {
-                spare.push(car);
-            } else if !shared
-                .iter()
-                .any(|c| c.provider.preset.vehicle == car.provider.preset.vehicle)
-            {
-                shared.push(car);
-            }
-        }
+        // A car the grid already has is lent only when there is no other.
+        let (shared, mut spare): (Vec<_>, Vec<_>) = self
+            .loaded_cars(ai, registry)?
+            .into_iter()
+            .partition(|car| driven.contains(&car.provider.preset.vehicle));
         spare.extend(shared);
         if spare.is_empty() {
             return Ok(None);
@@ -329,5 +313,44 @@ impl PlayerListener {
             stand_ins.insert(selection.car_key, car.clone());
         }
         Ok(Some(stand_ins))
+    }
+
+    /// One racer's car of every loaded model, for another racer to drive:
+    /// this event's racers first, then the roaming rivals, then the racers
+    /// of all other events.
+    fn loaded_cars(
+        &self,
+        ai: &crate::event_ai::Content,
+        registry: &crate::vehicle_content::registrations::Registry,
+    ) -> Result<Vec<StandIn>, replication::Error> {
+        let mut seen = BTreeSet::new();
+        let mut unseen = |persona: &Persona| -> Result<bool, replication::Error> {
+            Ok(seen.insert(persona.preset.vehicle)
+                && self.models.ready(registry, ai.bundle(persona)?)?)
+        };
+        let mut cars = Vec::new();
+        for (index, persona) in ai.roster().personas.iter().enumerate() {
+            if unseen(persona)? {
+                cars.extend(ai.stand_in(index));
+            }
+        }
+        for car in self.rival_content.iter().flat_map(|c| c.stand_ins()) {
+            if unseen(&car.provider)? {
+                cars.push(car);
+            }
+        }
+        let others = self
+            .events
+            .iter()
+            .flat_map(|catalog| catalog.iter())
+            .filter_map(|content| content.ai());
+        for other in others {
+            for (index, persona) in other.roster().personas.iter().enumerate() {
+                if unseen(persona)? {
+                    cars.extend(other.stand_in(index));
+                }
+            }
+        }
+        Ok(cars)
     }
 }

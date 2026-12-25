@@ -182,6 +182,8 @@ pub enum Which {
     ReturnRequested,
     /// Replace return presentation with the ordinary garage loading context.
     Returned,
+    /// Jump to Garage: both of the above at once ([`jumped`]).
+    Jumped,
     Crashed,
     Recovered,
     /// Hide relocation until the client acknowledges the destination.
@@ -221,6 +223,7 @@ pub struct GarageLogic {
     driving_timer: Option<crate::driving_timer::Binding>,
     driving_distance: Option<driving_distance::Binding>,
     returned: Batch,
+    jumped: Batch,
     crashed: Batch,
     recovered: Batch,
     resetting: Batch,
@@ -367,6 +370,48 @@ fn asset(v: &Json) -> Result<Asset, Failure> {
         local_index: uint(&v["local_index"])?,
     })
 }
+/// The garage return without its entry cinematic: what `returning` and then
+/// `returned` leave behind, without the presentation the first creates only
+/// for the second to delete. The official Jump to Garage row creates the
+/// second batch's logic and deletes the first one's (mro-easy 3219.183 s).
+fn jumped(returning: &Batch, returned: &Batch) -> Batch {
+    let interim: BTreeSet<u16> = returning
+        .entities
+        .iter()
+        .map(|definition| definition.capture_id)
+        .filter(|id| returned.delete.contains(id))
+        .collect();
+    let batches = [returning, returned];
+    Batch {
+        scene_updates: batches
+            .iter()
+            .flat_map(|batch| batch.scene_updates.iter().cloned())
+            .collect(),
+        entities: batches
+            .iter()
+            .flat_map(|batch| batch.entities.iter().cloned())
+            .filter(|definition| !interim.contains(&definition.capture_id))
+            .collect(),
+        entity_updates: batches
+            .iter()
+            .flat_map(|batch| batch.entity_updates.iter().copied())
+            .filter(|(id, _, _)| !interim.contains(id))
+            .collect(),
+        delete: batches
+            .iter()
+            .flat_map(|batch| batch.delete.iter().copied())
+            .filter(|id| !interim.contains(id))
+            .collect(),
+        events: batches
+            .iter()
+            .flat_map(|batch| batch.events.iter().copied())
+            .filter(
+                |event| !matches!(event.target, EventTarget::Capture(id) if interim.contains(&id)),
+            )
+            .collect(),
+    }
+}
+
 fn batch(v: &Json, content: &Content, earlier: &BTreeSet<u16>) -> Result<Batch, Failure> {
     let o = v.as_object().ok_or(Failure::ProfileConfig)?;
     if !o.contains_key("scene_updates") || !o.contains_key("entities") {
@@ -577,6 +622,7 @@ impl GarageLogic {
             &mut next.returning,
             &mut next.return_requested,
             &mut next.returned,
+            &mut next.jumped,
             &mut next.crashed,
             &mut next.recovered,
             &mut next.resetting,
@@ -1007,6 +1053,7 @@ impl GarageLogic {
             .get("driving_distance")
             .map(|value| driving_distance::Binding::read(value, &arrived))
             .transpose()?;
+        let jumped = jumped(&returning, &returned);
         Ok(Self {
             content,
             reputation,
@@ -1031,6 +1078,7 @@ impl GarageLogic {
             driving_timer,
             driving_distance,
             returned,
+            jumped,
             crashed,
             recovered,
             resetting,
@@ -1114,6 +1162,7 @@ impl GarageLogic {
             Which::Returning => &self.returning,
             Which::ReturnRequested => &self.return_requested,
             Which::Returned => &self.returned,
+            Which::Jumped => &self.jumped,
             Which::Crashed => &self.crashed,
             Which::Recovered => &self.recovered,
             Which::Resetting => &self.resetting,
@@ -1173,6 +1222,7 @@ impl GarageLogic {
             Which::Returning,
             Which::ReturnRequested,
             Which::Returned,
+            Which::Jumped,
             Which::Crashed,
             Which::Recovered,
             Which::Resetting,
@@ -1254,7 +1304,10 @@ impl GarageLogic {
         if part == Part::Deletions {
             return Self::delete_batch(batch, players, ghosts, output);
         }
-        let replaces = matches!(which, Which::InWorldTeleport | Which::InWorldArrival);
+        let replaces = matches!(
+            which,
+            Which::InWorldTeleport | Which::InWorldArrival | Which::Jumped
+        );
         if replaces && part == Part::All {
             output = Self::delete_batch(batch, players, ghosts, output)?;
         }

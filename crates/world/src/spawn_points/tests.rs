@@ -176,7 +176,9 @@ fn arrival_gates_the_prompt_but_preserves_crossings_and_three_lifetimes() {
     assert_eq!(model, before);
     for token in 1..=3 {
         model.assign(PLAYER, token).unwrap();
+        assert!(model.presentation_ready(PLAYER));
         assert_eq!(model.set_presentation_ready(PLAYER, false), Ok(None));
+        assert!(!model.presentation_ready(PLAYER));
         let enter = client(SCENE, PLAYER, 0, REQUEST, &with_id(token));
         let leave = client(SCENE, PLAYER, 0, RELEASE, &with_id(token));
         // Loading, leaving the box during rollout and entering it again do

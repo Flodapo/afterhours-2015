@@ -25,6 +25,7 @@ use nfs_world::{
 };
 
 type Entry = (Section, Vec<HostRpc>);
+pub(super) mod jump;
 #[cfg(test)]
 mod tests;
 
@@ -224,6 +225,7 @@ impl PlayerListener {
     /// queue room waits for the next tick; a failed stage is dropped with a
     /// warning (a started sequence still ends on its own timer).
     pub(in crate::net) fn advance_returns(&mut self, world_ms: u64) {
+        self.advance_garage_jumps(world_ms);
         let mut index = 0;
         while index < self.pending_returns.len() {
             let pending = self.pending_returns[index].clone();
@@ -434,6 +436,47 @@ impl PlayerListener {
         )?;
         with_world_car_revoke(vec![entry], car, revoke)
     }
+    /// Drop what is still queued for the world car a garage entry took.
+    pub(super) fn world_car_taken(&mut self, participant: u16, removed: u16) {
+        self.pending_spawns
+            .retain(|s| s.notification.participant != participant);
+        self.pending_settled.retain(|(_, p)| *p != participant);
+        self.held_glass.remove(&participant);
+        self.spawn_settled.remove(&participant);
+        self.pending_teleports
+            .retain(|(_, n, _)| n.vehicle != removed);
+        self.pending_binding_refreshes
+            .retain(|(_, p)| *p != participant);
+        self.pending_returns
+            .retain(|r| r.participant != participant);
+    }
+    /// The calls that take a returning participant into the garage's loading
+    /// state, with the garage presence between its first two.
+    fn garage_states(
+        participants: &mut nfs_world::participants::Lifecycle,
+        players: &Players,
+        presence: &mut nfs_world::garage::presence::Presence,
+        roles: Option<&crate::scene_roles::SceneRoles>,
+        owner: Owner,
+    ) -> Result<Vec<HostRpc>, replication::Error> {
+        let Outcome::Advanced(notifications) = participants.returned_to_garage(owner.participant)
+        else {
+            return Err(replication::Error::Shape);
+        };
+        let mut chain: Vec<_> = notifications
+            .into_iter()
+            .map(HostRpc::Participant)
+            .collect();
+        let endpoint = Self::presence_endpoint(roles, players)?;
+        if let Some(present) = presence.set(endpoint, owner.participant, true, |p| {
+            players.owns_participant(owner.connection, owner.persona, p)
+        })? {
+            // Presence enters between BeginGarage enter/leave.
+            let at = chain.len().saturating_sub(2);
+            chain.insert(at, HostRpc::GaragePresence(present));
+        }
+        Ok(chain)
+    }
     #[allow(clippy::too_many_arguments)]
     pub(super) fn finish_return_call(
         body: BitSpan<'_>,
@@ -523,22 +566,7 @@ impl PlayerListener {
         )?;
         records.extend(produced.records);
         deleted.extend(produced.deleted);
-        let Outcome::Advanced(notifications) = participants.returned_to_garage(owner.participant)
-        else {
-            return Err(replication::Error::Shape);
-        };
-        let mut chain: Vec<_> = notifications
-            .into_iter()
-            .map(HostRpc::Participant)
-            .collect();
-        let endpoint = Self::presence_endpoint(roles, players)?;
-        if let Some(present) = presence.set(endpoint, owner.participant, true, |p| {
-            players.owns_participant(owner.connection, persona, p)
-        })? {
-            // Presence enters between BeginGarage enter/leave.
-            let at = chain.len().saturating_sub(2);
-            chain.insert(at, HostRpc::GaragePresence(present));
-        }
+        let mut chain = Self::garage_states(participants, players, presence, roles, owner)?;
         chain.extend(produced.events.into_iter().map(HostRpc::Event));
         let mut section = empty_section();
         section.setup = Some(Setup::RawEscape([0; 3]));
