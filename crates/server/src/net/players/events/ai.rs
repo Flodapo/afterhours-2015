@@ -231,11 +231,13 @@ impl State {
 }
 
 impl PlayerListener {
+    /// The event's grid with the chosen opponents (`opponents`), each in its
+    /// own car or the stand-in's.
     pub(super) fn event_grid(
         &self,
         content: &event_logic::Content,
         players: &mut Players,
-        state: &mut State,
+        opponents: &opponents::Chosen,
         out: &mut Out,
     ) -> Result<Option<Grid>, replication::Error> {
         let Some(ai) = content.ai() else {
@@ -258,13 +260,13 @@ impl PlayerListener {
                     .clone(),
             ),
         };
-        let selection = state.ai_cursor.select(ai)?;
-        let created = ai.create(
+        let created = ai.create_with(
             players,
             registry,
             HOST_SELECTOR as u8,
             self.persona,
-            &selection,
+            &opponents.selections,
+            &opponents.stand_ins,
         )?;
         out.records.extend(created.records);
         out.messages.extend(created.messages);
@@ -633,7 +635,7 @@ impl PlayerListener {
                         content
                             .ai()
                             .ok_or(replication::Error::Shape)?
-                            .car_id(member.selection.persona)?,
+                            .car_id(member)?,
                     ),
                 )?,
             ));

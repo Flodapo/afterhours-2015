@@ -15,10 +15,19 @@
 //! and keeps every active racer until it is beyond [`FILL_OUT`]. Each racer
 //! (one persona and spawn) is active at most once; to the client an added
 //! racer is an ordinary roaming racer with its own slot and spawn keys.
+//!
+//! A racer in range gets its car once the client has loaded the car's model;
+//! until then the host keeps moving it. A racer whose own model takes too
+//! long or is no longer asked for drives another model the client has
+//! (`vehicle_content::models`).
 use super::{Content, recorded};
 use crate::{
     traffic_content::population::RIVAL_KEY_START,
-    vehicle_content::{self, registrations},
+    vehicle_content::{
+        self,
+        models::{Claim, Model, Models, PATIENCE_MS},
+        registrations,
+    },
 };
 use nfs_world::{
     content::{Message, bindings::Bindings},
@@ -92,6 +101,11 @@ struct Active {
     slot: u64,
     /// One car model per participant for its whole activation.
     persona: usize,
+    /// The persona whose car it drives: its own, or the one that stood in
+    /// when the client did not have its own. Kept for later hand-overs.
+    model: Option<usize>,
+    /// World ms since it waits for the client to load its own car's model.
+    waiting: Option<u64>,
     /// Host simulation; frozen while a client drives the car.
     wander: Wander,
     car: Option<u64>,
@@ -157,6 +171,8 @@ pub struct Population {
     /// written to its car and those in which one was given and not written
     /// ([`Self::feed_recorded`]).
     fed: BTreeMap<usize, [u64; 2]>,
+    /// The car models the client has loaded ([`Self::set_models`]).
+    models: Models,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -200,7 +216,13 @@ impl Population {
             recorded: BTreeMap::new(),
             placed: BTreeMap::new(),
             fed: BTreeMap::new(),
+            models: Models::default(),
         })
+    }
+
+    /// The models the client has loaded, for the next advance's hand-overs.
+    pub fn set_models(&mut self, models: Models) {
+        self.models = models;
     }
 
     /// RECORDED INPUT, replay only ([`recorded`]): the roster racers' cars
@@ -774,14 +796,19 @@ impl Population {
                     && changes.spawned.is_none()
                     && world.ai_count() < ai::MAX_AI =>
                 {
-                    next.hand_over(
-                        &mut world,
-                        &mut meshes,
-                        connection,
-                        persona,
-                        ordinal,
-                        &mut changes,
-                    )?;
+                    if let Some(model) =
+                        next.available_model(&mut meshes, ordinal, now, &mut changes)?
+                    {
+                        next.hand_over(
+                            &mut world,
+                            &mut meshes,
+                            connection,
+                            persona,
+                            ordinal,
+                            model,
+                            &mut changes,
+                        )?;
+                    }
                 }
                 _ => {}
             }
@@ -1088,9 +1115,84 @@ impl Population {
             placed.insert(false);
         }
         if changes.spawned.is_none() && world.ai_count() < ai::MAX_AI {
-            self.hand_over(world, registrations, connection, persona, ordinal, changes)?;
+            // The recording's client had the car's model when its host
+            // created the car.
+            self.hand_over(
+                world,
+                registrations,
+                connection,
+                persona,
+                ordinal,
+                held.persona,
+                changes,
+            )?;
         }
         Ok(())
+    }
+
+    /// The persona whose car `ordinal`'s racer can be given now without the
+    /// client's world waiting for its model, or `None` while the racer waits.
+    /// Its own car comes first. When the client takes longer than
+    /// [`PATIENCE_MS`] for it, or its model is no longer asked for, the racer
+    /// takes a car the client has, one no other racer drives where possible.
+    fn available_model(
+        &mut self,
+        registrations: &mut registrations::Registry,
+        ordinal: usize,
+        now: u64,
+        changes: &mut Changes,
+    ) -> Result<Option<usize>, Error> {
+        let content = self.content.clone();
+        let bundle = |persona: usize| {
+            content
+                .vehicles
+                .definition(&content.data.personas[persona].preset.vehicle)
+                .map(|definition| definition.bundle.as_str())
+                .ok_or(Error::Shape)
+        };
+        let active = self.racers[ordinal]
+            .active
+            .as_mut()
+            .ok_or(Error::UnknownObject)?;
+        let own = active.persona;
+        if let Some(model) = active.model
+            && self.models.ready(registrations, bundle(model)?)?
+        {
+            return Ok(Some(model));
+        }
+        match self
+            .models
+            .claim(registrations, bundle(own)?, Claim::Roaming)?
+        {
+            Model::Ready => return Ok(Some(own)),
+            Model::Loading(messages) => {
+                changes.messages.extend(messages);
+                let since = *active.waiting.get_or_insert(now);
+                if now.saturating_sub(since) < PATIENCE_MS {
+                    return Ok(None);
+                }
+            }
+            Model::Refused => {}
+        }
+        let driven: BTreeSet<usize> = self
+            .racers
+            .iter()
+            .filter_map(|racer| racer.active.as_ref())
+            .filter(|active| active.car.is_some())
+            .filter_map(|active| active.model)
+            .collect();
+        let count = content.data.personas.len();
+        let mut shared = None;
+        for other in (1..count).map(|offset| (own + offset) % count) {
+            if !self.models.ready(registrations, bundle(other)?)? {
+                continue;
+            }
+            if !driven.contains(&other) {
+                return Ok(Some(other));
+            }
+            shared.get_or_insert(other);
+        }
+        Ok(shared)
     }
 
     /// The active racer farthest (horizontally) from every player among
@@ -1202,6 +1304,8 @@ impl Population {
         self.racers[ordinal].active = Some(Active {
             slot,
             persona: selected,
+            model: None,
+            waiting: None,
             wander,
             car: None,
             added,
@@ -1253,7 +1357,9 @@ impl Population {
     }
 
     /// Create a car for an active racer at its simulated pose, already moving
-    /// at the wander speed along the road, and hand it to the client.
+    /// at the wander speed along the road, and hand it to the client. The car
+    /// is the one of persona `model` ([`Self::available_model`]).
+    #[allow(clippy::too_many_arguments)]
     fn hand_over(
         &mut self,
         world: &mut Players,
@@ -1261,6 +1367,7 @@ impl Population {
         connection: u8,
         persona: u64,
         ordinal: usize,
+        model: usize,
         changes: &mut Changes,
     ) -> Result<(), Error> {
         let active = self.racers[ordinal]
@@ -1272,7 +1379,7 @@ impl Population {
         let locator =
             std::array::from_fn(|i| pose.position[i] + basis[0][i] * LANE_OFFSET * pose.width);
         let content = self.content.clone();
-        let provider = &content.data.personas[active.persona];
+        let provider = &content.data.personas[model];
         let key = self.key()?;
         let attached = vehicle_content::ai::attach(
             &content.vehicles,
@@ -1285,7 +1392,7 @@ impl Population {
                 key,
                 manager_scene: content.data.managers.scene,
                 provider,
-                preset: &content.presets[active.persona],
+                preset: &content.presets[model],
                 locator,
                 basis,
                 speed: WANDER_SPEED,
@@ -1302,6 +1409,8 @@ impl Population {
         changes.spawned = Some(attached.ids);
         if let Some(active) = &mut self.racers[ordinal].active {
             active.car = Some(key);
+            active.model = Some(model);
+            active.waiting = None;
         }
         Ok(())
     }

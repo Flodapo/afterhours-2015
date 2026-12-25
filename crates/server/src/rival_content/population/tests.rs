@@ -11,6 +11,8 @@ use nfs_world::{
     road_graph::{Direction, LaneInput},
 };
 
+mod car_models;
+
 /// A 6 km by 3 km loop of two-way roads whose south side runs along z = 2,
 /// through the authored racer spawn. Zero width keeps the fixture's cars on
 /// the centre line; the lane offset has its own test.
@@ -49,16 +51,30 @@ pub(crate) fn event_fixture_with(
     connection: u8,
 ) -> (crate::event_ai::Content, Players, registrations::Registry) {
     let (population, world, registry, _) = fixture(connection);
+    (
+        event_roster(&population, &[&[0, 1], &[0, 1]]),
+        world,
+        registry,
+    )
+}
+/// An event with one grid place for each of `places`, open to those of
+/// `population`'s personas.
+pub(crate) fn event_roster(
+    population: &Population,
+    places: &[&[usize]],
+) -> crate::event_ai::Content {
     let c = &population.content;
     let grid = &c.data.racers[0];
     let roster = nfs_content::events::ai::Roster {
         managers: Some(c.data.managers),
         completion: Some(nfs_content::events::ai::Completion::GiveIndividualToDirectorAtCompletion),
         personas: c.data.personas.clone(),
-        pacing_skills: vec![Some(0.5); 2],
-        spawns: (0..2)
-            .map(|i| nfs_content::events::ai::Spawn {
-                personas: vec![0, 1],
+        pacing_skills: vec![Some(0.5); c.data.personas.len()],
+        spawns: places
+            .iter()
+            .enumerate()
+            .map(|(i, eligible)| nfs_content::events::ai::Spawn {
+                personas: eligible.to_vec(),
                 position: [
                     grid.position[0],
                     grid.position[1],
@@ -72,17 +88,25 @@ pub(crate) fn event_fixture_with(
             })
             .collect(),
     };
-    (
-        crate::event_ai::Content::prepared(roster, c.vehicles.clone(), c.presets.clone()).unwrap(),
-        world,
-        registry,
-    )
+    crate::event_ai::Content::prepared(roster, c.vehicles.clone(), c.presets.clone()).unwrap()
 }
 fn fixture_mode(
     connection: u8,
     preloaded: bool,
 ) -> (Population, Players, registrations::Registry, Vec<Message>) {
-    let (json, classes, items) = crate::vehicle_content::tests::fixture();
+    fixture_cars(connection, preloaded, &[0, 0])
+}
+/// One persona for each of `cars`, driving that constructed car model
+/// (`vehicle_content::tests::fixture_models`). `preloaded` puts model 0's
+/// bundle and scene in the world from the start.
+pub(crate) fn fixture_cars(
+    connection: u8,
+    preloaded: bool,
+    cars: &[u8],
+) -> (Population, Players, registrations::Registry, Vec<Message>) {
+    use crate::vehicle_content::tests::{fixture_models, model_definition};
+    let models = cars.iter().max().unwrap() + 1;
+    let (json, classes, presets) = fixture_models(models);
     let vehicles = vehicle_content::Content::from_json(&json, &classes).unwrap();
     let names = ["constructed/gameplay", "car/test_bundle"];
     let keys: Vec<_> = names
@@ -135,13 +159,14 @@ fn fixture_mode(
             actors: 1,
             participants: 2,
         },
-        personas: (0..2)
-            .map(|i| Persona {
+        personas: (0..)
+            .zip(cars)
+            .map(|(i, &model)| Persona {
                 name: format!("ID_SYNTHETIC_RACER_{i}"),
                 provider_index: 11 + i,
-                personality_index: 15 + i,
+                personality_index: 15 + i % 2,
                 preset: Preset {
-                    vehicle: [1; 16],
+                    vehicle: model_definition(model),
                     color: None,
                     style: None,
                     additional: vec![],
@@ -155,7 +180,7 @@ fn fixture_mode(
         racers: vec![Definition {
             guid: [7; 16],
             event_type: 0,
-            personas: vec![0, 1],
+            personas: (0..cars.len()).collect(),
             regions: vec![
                 Region::new(
                     vec![
@@ -176,7 +201,10 @@ fn fixture_mode(
     let content = Arc::new(Content {
         data,
         vehicles,
-        presets: vec![Arc::new(items.clone()), Arc::new(items)],
+        presets: cars
+            .iter()
+            .map(|&model| Arc::new(presets[usize::from(model)].clone()))
+            .collect(),
         graph: Some(graph()),
     });
     let population = Population::new(&bindings, content).unwrap();

@@ -55,6 +55,7 @@ use nfs_diagnostics::Diagnostic as _;
 mod drift;
 mod finish;
 mod instance_mode;
+mod opponents;
 mod packing;
 mod reporting;
 mod restart;
@@ -464,6 +465,9 @@ pub(in crate::net) struct State {
     instance_pursued: BTreeSet<u16>,
     pub(in crate::net) inputs: VecDeque<Input>,
     steps: VecDeque<(u64, u16, Step)>,
+    /// Starts the drivers accepted, waiting for their opponents' cars
+    /// (`opponents`).
+    starting: BTreeMap<u16, opponents::Starting>,
     /// Event starts of this session, the last start token given
     /// (`Race::start_token`).
     starts: u64,
@@ -1565,22 +1569,16 @@ impl PlayerListener {
         let mut completions = Vec::new();
         // This event path implements normal-mode humans; AI
         // racers and roaming rivals are outside the authored invitation set.
-        // Hold catalog invitation writes while a race still owns the driver:
-        // open-events can owe many invitation sections at once, and bundling
-        // them into the same transactional pass as checkpoints or DNF exit
-        // rolls the whole pass back when the section queue is tight (Spike
-        // circuitrace_005_nar 2026-12-15).
-        let hold_invitations = state.entries.values().any(|e| e.race.is_some())
-            || !state.restarts.is_empty();
-        // Open-events can flip many invitation flags at once. Publish a few
-        // per pass so free-roam unlocks drain without filling the section
-        // queue ahead of garage entry or a later race.
+        // Open events can flip a hundred invitation flags at once. A few per
+        // pass, within the room other producers have, so they neither fill
+        // the section queue nor roll back a race's checkpoint or exit in
+        // the same pass.
         let invitation_batch = if self.ai.open_events() { 2 } else { 8 };
         let section_room = self
             .section_admit_limit()
             .saturating_sub(self.outbound.sections.len());
         let mut invitation_budget = invitation_batch.min(section_room);
-        for content in catalog.iter().filter(|_| full && !hold_invitations) {
+        for content in catalog.iter().filter(|_| full) {
             if invitation_budget == 0 {
                 break;
             }
@@ -1625,6 +1623,7 @@ impl PlayerListener {
             players.remove_entities(&held)?;
             out.deleted.extend(held);
             instance_mode::clear(&mut players, &mut state.instances, &mut out)?;
+            state.starting.clear();
             state.inputs.clear();
             for mut teardown in std::mem::take(&mut state.teardowns) {
                 self.event_teardown_end(&mut players, &mut teardown, &mut out)?;
@@ -1772,6 +1771,15 @@ impl PlayerListener {
                     &mut completions,
                 )?;
             }
+            self.begin_accepted_events(
+                &catalog,
+                &mut players,
+                &mut state,
+                &mut suspended,
+                now_ms,
+                now,
+                &mut out,
+            )?;
             // Due steps, in queue order; steps fall due out of queue order (a fallback
             // waits longer than the frames that follow it).
             let (due, later): (VecDeque<_>, VecDeque<_>) = std::mem::take(&mut state.steps)
@@ -2165,66 +2173,25 @@ impl PlayerListener {
             Some((sessions, requests))
         };
         let tutorial_requests = tutorials.as_ref().map_or(0, |(_, r)| r.len());
-        let sections_needed =
-            sections.len() + usize::from(next_frame.is_some()) + out.result_sections.len();
-        let exit_chosen = state.entries.iter().any(|(participant, entry)| {
-            entry.race.as_ref().is_some_and(|race| {
-                race.exit.is_some()
-                    && self
-                        .event_state
-                        .entries
-                        .get(participant)
-                        .and_then(|live| live.race.as_ref())
-                        .is_none_or(|live| live.exit != race.exit)
-            })
-        });
-        let capacity_exceeded = out.rpcs.len()
+        if out.rpcs.len()
             > nfs_world::session::MAX_RPC_QUEUE.saturating_sub(self.outbound.rpcs.len())
             || out.entries.len() > MAX_PENDING.saturating_sub(self.outbound.entries.len())
-            || sections_needed > MAX_PENDING.saturating_sub(self.outbound.sections.len())
+            || sections.len() + usize::from(next_frame.is_some()) + out.result_sections.len()
+                > MAX_PENDING.saturating_sub(self.outbound.sections.len())
             || out.messages.len() > MAX_PENDING.saturating_sub(self.pending_content.len())
             || out.teleports.len() > MAX_PENDING.saturating_sub(self.pending_teleports.len())
             || out.speedwalls.len() + out.result_sections.len()
                 > MAX_PENDING
                     .saturating_sub(self.pending_speedwalls.len() + self.speedwall_sections.len())
             || out.story.len() + tutorial_requests
-                > MAX_PENDING.saturating_sub(self.story_pending.len());
-        if capacity_exceeded {
-            // A leave/DNF choice that needs more than one free section otherwise
-            // retries forever while ambient producers keep the queue at
-            // MAX_PENDING-1 (Spike circuitrace_005_nar: TimedOut every tick,
-            // driver stuck in the race). Drop the oldest queued sections until
-            // this exit fits; other deferred passes still wait for a drain.
-            if exit_chosen {
-                while sections_needed > MAX_PENDING.saturating_sub(self.outbound.sections.len()) {
-                    if self.outbound.sections.pop_front().is_none() {
-                        break;
-                    }
-                }
-            }
-            if out.rpcs.len()
-                > nfs_world::session::MAX_RPC_QUEUE.saturating_sub(self.outbound.rpcs.len())
-                || out.entries.len() > MAX_PENDING.saturating_sub(self.outbound.entries.len())
-                || sections_needed > MAX_PENDING.saturating_sub(self.outbound.sections.len())
-                || out.messages.len() > MAX_PENDING.saturating_sub(self.pending_content.len())
-                || out.teleports.len() > MAX_PENDING.saturating_sub(self.pending_teleports.len())
-                || out.speedwalls.len() + out.result_sections.len()
-                    > MAX_PENDING.saturating_sub(
-                        self.pending_speedwalls.len() + self.speedwall_sections.len(),
-                    )
-                || out.story.len() + tutorial_requests
-                    > MAX_PENDING.saturating_sub(self.story_pending.len())
-            {
-                // Retry the same inputs and allocations after the queues drain.
-                return Ok(());
-            }
-            if exit_chosen {
-                tracing::warn!(
-                    pending = self.outbound.sections.len(),
-                    sections_needed,
-                    "owned event exit made room in a full section queue"
-                );
-            }
+                > MAX_PENDING.saturating_sub(self.story_pending.len())
+        {
+            // Retry the same inputs and allocations after the queues drain.
+            // A queued section is never dropped to make room: the world state
+            // behind it is committed, and the client would miss it for good.
+            // An exit finds its room because other producers stop short of
+            // the bound while a race runs (`section_admit_limit`).
+            return Ok(());
         }
         let mut population = self.population.clone();
         if let Some(registrations) = out.registrations {
@@ -2519,6 +2486,8 @@ impl PlayerListener {
         participant: u16,
         out: &mut Out,
     ) -> Result<(), replication::Error> {
+        // A driver who left before the event began does not start it later.
+        state.starting.remove(&participant);
         let map = !state.failed
             && state.map_travel_car(participant).is_some()
             && players.owns_participant(HOST_SELECTOR as u8, self.persona, participant);
@@ -2832,7 +2801,7 @@ impl PlayerListener {
                     )
                 });
                 match event {
-                    START if showing && idle => self.event_start(
+                    START if showing && idle => self.event_accept(
                         content,
                         players,
                         state,
@@ -3243,21 +3212,16 @@ impl PlayerListener {
         participant: u16,
         now_ms: u64,
         now: f64,
+        opponents: &opponents::Chosen,
         out: &mut Out,
     ) -> Result<(), replication::Error> {
-        if !self.event_available(content, participant) {
-            return Ok(());
-        }
-        if self.participants.stage(participant) == Some(nfs_world::participants::Stage::Crashing) {
-            return Ok(());
-        }
         let car = self
             .world_cars
             .iter()
             .find(|(_, (p, ready))| *p == participant && *ready)
             .map(|(car, _)| *car)
             .ok_or(replication::Error::Unsupported)?;
-        let ai = self.event_grid(content, players, state, out)?;
+        let ai = self.event_grid(content, players, opponents, out)?;
         let drag = content.family() == event_logic::Family::Drag;
         if drag
             && state.entries.get(&participant).is_some_and(|e| {

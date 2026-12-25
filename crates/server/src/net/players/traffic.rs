@@ -259,6 +259,7 @@ impl PlayerListener {
             population.set_cop_slots(slots);
         }
         population.set_heats(self.pursuit_heats(&focus));
+        population.set_models(self.models.clone());
         let mut players = self.players.clone();
         let models = self
             .vehicles

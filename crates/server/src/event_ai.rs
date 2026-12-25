@@ -8,7 +8,7 @@ use crate::vehicle_content::{self, registrations};
 use nfs_content::events::ai::{Completion, Roster};
 use nfs_world::{
     content::Message,
-    items::Collection,
+    items::{Collection, Guid},
     participants::HostRpc,
     replication::{
         Error, Record,
@@ -16,7 +16,10 @@ use nfs_world::{
         vehicle,
     },
 };
-use std::{collections::BTreeSet, sync::Arc};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 
 mod commands;
 pub use commands::Commands;
@@ -35,14 +38,34 @@ pub(crate) struct Cursor {
 
 impl Cursor {
     pub fn select(&mut self, content: &Content) -> Result<Vec<Selection>, Error> {
+        self.select_where(content, |_, _| Ok(true))
+    }
+
+    /// [`Self::select`], passing over racers `available` refuses: it is asked
+    /// in the native order, with whether the grid place takes this racer
+    /// only, until it accepts one. A place where it accepts nobody takes the
+    /// racer the native order gives it.
+    pub fn select_where(
+        &mut self,
+        content: &Content,
+        mut available: impl FnMut(&nfs_content::rivals::Persona, bool) -> Result<bool, Error>,
+    ) -> Result<Vec<Selection>, Error> {
         let mut next = self.clone();
         let mut chosen = BTreeSet::new();
         let mut selections = Vec::new();
         for spawn in &content.roster.spawns {
-            let selected = (0..spawn.personas.len())
+            let order: Vec<usize> = (0..spawn.personas.len())
                 .map(|offset| (next.persona + offset) % spawn.personas.len())
-                .find(|&index| !chosen.contains(&spawn.personas[index]))
-                .ok_or(Error::Bound)?;
+                .filter(|&index| !chosen.contains(&spawn.personas[index]))
+                .collect();
+            let mut selected = *order.first().ok_or(Error::Bound)?;
+            for &index in &order {
+                let persona = &content.roster.personas[spawn.personas[index]];
+                if available(persona, spawn.personas.len() == 1)? {
+                    selected = index;
+                    break;
+                }
+            }
             let persona = spawn.personas[selected];
             chosen.insert(persona);
             next.persona = (selected + 1) % spawn.personas.len();
@@ -80,6 +103,16 @@ pub struct Selection {
 pub struct Member {
     pub selection: Selection,
     pub ids: ai::Ids,
+    /// The car it drives: its persona's, or a stand-in's.
+    pub vehicle: Guid,
+}
+
+/// The car a racer drives when the client cannot be given its own
+/// (`vehicle_content::models`): that of another racer.
+#[derive(Clone, Debug)]
+pub struct StandIn {
+    pub provider: nfs_content::rivals::Persona,
+    pub preset: Arc<Collection>,
 }
 
 #[derive(Clone, Debug)]
@@ -247,13 +280,28 @@ impl Content {
         Ok(out)
     }
 
-    pub(crate) fn car_id(&self, persona: usize) -> Result<u32, Error> {
-        let provider = self.roster.personas.get(persona).ok_or(Error::Bound)?;
+    pub(crate) fn car_id(&self, member: &Member) -> Result<u32, Error> {
         let definition = self
             .vehicles
-            .definition(&provider.preset.vehicle)
+            .definition(&member.vehicle)
             .ok_or(Error::Shape)?;
         Ok(crate::event_logic::car_id(&definition.blueprint))
+    }
+
+    /// The bundle of a persona's own car.
+    pub(crate) fn bundle(&self, persona: &nfs_content::rivals::Persona) -> Result<&str, Error> {
+        self.vehicles
+            .definition(&persona.preset.vehicle)
+            .map(|definition| definition.bundle.as_str())
+            .ok_or(Error::Shape)
+    }
+
+    /// A roster persona's car for another racer to drive.
+    pub(crate) fn stand_in(&self, persona: usize) -> Option<StandIn> {
+        Some(StandIn {
+            provider: self.roster.personas.get(persona)?.clone(),
+            preset: self.presets.get(persona)?.clone(),
+        })
     }
 
     /// All-or-nothing allocation. Selection is explicit and must select one
@@ -266,6 +314,27 @@ impl Content {
         connection: u8,
         persona: u64,
         selections: &[Selection],
+    ) -> Result<Created, Error> {
+        self.create_with(
+            players,
+            registry,
+            connection,
+            persona,
+            selections,
+            &BTreeMap::new(),
+        )
+    }
+
+    /// [`Self::create`] with stand-in cars by car key; every other racer
+    /// drives its own. A stand-in changes the car only, not the racer.
+    pub fn create_with(
+        &self,
+        players: &mut Players,
+        registry: &mut registrations::Registry,
+        connection: u8,
+        persona: u64,
+        selections: &[Selection],
+        stand_ins: &BTreeMap<u64, StandIn>,
     ) -> Result<Created, Error> {
         if selections.len() != self.roster.spawns.len()
             || selections
@@ -331,6 +400,10 @@ impl Content {
             out.calls.extend(slot.bound.add.map(HostRpc::Participant));
             out.calls.extend(slot.bound.bind.map(HostRpc::Actor));
             out.calls.extend(slot.bound.enter.map(HostRpc::Participant));
+            let (car, preset) = match stand_ins.get(&selection.car_key) {
+                Some(stand_in) => (&stand_in.provider, &stand_in.preset),
+                None => (provider, &self.presets[selection.persona]),
+            };
             let attached = vehicle_content::ai::attach(
                 &self.vehicles,
                 &mut world,
@@ -341,8 +414,8 @@ impl Content {
                 vehicle_content::ai::Spawn {
                     key: selection.car_key,
                     manager_scene: managers.scene,
-                    provider,
-                    preset: &self.presets[selection.persona],
+                    provider: car,
+                    preset,
                     locator: spawn.position,
                     basis: spawn.basis,
                     speed: 0.,
@@ -355,6 +428,7 @@ impl Content {
             out.racers.members.push(Member {
                 selection: *selection,
                 ids: attached.ids,
+                vehicle: car.preset.vehicle,
             });
         }
         out.racers.authority = authority;

@@ -12,6 +12,7 @@ mod ai;
 pub(in crate::net::players) use ai::{running_race, solo_race_with_finish};
 mod availability;
 mod bust_pass;
+mod car_models;
 mod catalog;
 mod departures;
 mod finish_bank;
@@ -1158,28 +1159,49 @@ fn a_reached_dnf_deadline_uses_the_deadline_notification() {
     assert!(h.listener.scoring_state.pending_awards.is_empty());
 }
 
-/// Spec: events leave must commit even when ambient sections left only one
-/// free slot (Spike circuitrace_005_nar 2026-12-15: DNF exit rolled back every
-/// tick while pending=31 room=1).
+/// A DNF exit that finds the section queue full waits for room and takes
+/// nothing out of it: every queued section carries world state this host has
+/// committed. It goes once the queue has drained to where the other producers
+/// stop while a race runs (`section_admit_limit`), behind the sections queued
+/// before it.
 #[test]
-fn a_dnf_exit_commits_when_the_section_queue_has_only_one_free_slot() {
+fn a_dnf_exit_waits_for_room_and_drops_no_queued_section() {
     let mut h = started();
-    let deadline = h.race().deadline.unwrap();
-    h.run((deadline * 1000.) as u64 - 1, vec![]);
+    let due = (h.race().deadline.unwrap() * 1000.) as u64;
+    h.run(due - 1, vec![]);
     assert_eq!(h.race().exit, None);
     h.listener.outbound.sections.clear();
-    h.listener
-        .outbound
-        .resize_sections(MAX_PENDING - 1, returning::empty_section());
-    h.listener
-        .advance_events((deadline * 1000.) as u64)
-        .unwrap();
-    assert_eq!(h.race().exit, Some(Exit::TimedOut));
+    for id in 0..MAX_PENDING as u16 {
+        let mut section = returning::empty_section();
+        section.deleted = vec![id];
+        h.listener.outbound.push_section(section);
+    }
+    let queued = |h: &Harness| -> Vec<Vec<u16>> {
+        h.listener
+            .outbound
+            .sections
+            .iter()
+            .map(|section| section.deleted.clone())
+            .collect()
+    };
+    let before = queued(&h);
+    h.listener.advance_events(due).unwrap();
+    assert_eq!(h.race().exit, None, "no room for the exit");
+    assert_eq!(queued(&h), before);
+    // The session takes sections; other producers may refill to the limit.
+    let limit = h.listener.section_admit_limit();
     assert!(
-        h.listener.outbound.sections.len() <= MAX_PENDING,
-        "{} sections after exit",
-        h.listener.outbound.sections.len()
+        limit < MAX_PENDING,
+        "a running race keeps room for its exit"
     );
+    let sent = before.len() - limit;
+    for _ in 0..sent {
+        h.listener.outbound.sections.pop_front();
+    }
+    h.listener.advance_events(due + 50).unwrap();
+    assert_eq!(h.race().exit, Some(Exit::TimedOut));
+    assert_eq!(queued(&h)[..limit], before[sent..]);
+    assert!(h.listener.outbound.sections.len() <= MAX_PENDING);
 }
 
 #[test]

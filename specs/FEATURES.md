@@ -165,6 +165,7 @@ The original plan names 163 feature paths. Each row describes the planned scope.
 | TRF-GOAL | `specs/traffic/traffic-goals-and-paths.feature` | Traffic road goals and simulation authority | Each created car receives the spline from its road scene. Its controlling connection may report motion until retirement. The supported local world binds traffic to its session. |
 | TRF-ORD | `specs/traffic/delivery-order-and-removal.feature` | Traffic delivery order and removal | Traffic never pops in before it exists or lingers after removal: creation first, Leave before deletion, at most 15 calls per reliable group |
 | AI-LIM | `specs/traffic/amounts-and-car-limit.feature` | Traffic and rival amounts and the client's car limit | Traffic 0-300 % and rivals 0-15 are set in the launcher and applied by the running server without a restart; the game never gets more AI cars than it can hold |
+| AI-CAR | `specs/traffic/computer-drivers-car-models.feature` | Computer drivers' car models (DRAFT) | A rival, officer or race opponent appears once the game has loaded its car; the world and the driver's race never wait for one, and a long session reuses loaded cars |
 | AI-LIFE | `specs/traffic/ai-participants.feature` | AI participants in the shared world | AI cars are participants without a player or inventory; traffic and rivals share serials but keep separate lifecycles |
 
 ## rivals

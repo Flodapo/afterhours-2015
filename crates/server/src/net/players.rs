@@ -45,6 +45,7 @@ mod launchers;
 mod licensed;
 mod map_feed;
 mod map_points;
+mod models;
 mod objective_timers;
 pub(in crate::net) mod outbound;
 mod output;
@@ -74,9 +75,10 @@ mod test_wire;
 mod vehicles;
 
 const MAX_PENDING: usize = 32;
-/// Sections other producers must leave free while an event race still owes
-/// leave or checkpoint frames, so ambient inflow cannot starve DNF exit
-/// (Spike circuitrace_005_nar 2026-12-15: pending=31 room=1, exit needed 2).
+/// Sections other producers leave free while an event race still owes leave
+/// or checkpoint frames, so that inflow cannot keep a DNF exit out of a queue
+/// that drains. (The race of 2026-12-15 that could not be left had pending=31
+/// because the queue did not drain at all: `crate::vehicle_content::models`.)
 const EVENT_SECTION_HEADROOM: usize = 4;
 const MAX_WORLD_CARS: usize = 128;
 /// Delay from the first glass report to the host teleport (E101 676 ms,
@@ -232,6 +234,9 @@ pub(super) struct PlayerListener {
     narrative: crate::narrative::Session,
     vehicles: Option<std::sync::Arc<GarageContent>>,
     population: Option<Population>,
+    /// The car models the client has loaded (`crate::vehicle_content::models`).
+    models: crate::vehicle_content::models::Models,
+    model_requests: models::Requests,
     traffic_content: Option<std::sync::Arc<nfs_content::traffic::Content>>,
     traffic_population: Option<crate::traffic_content::population::Population>,
     police_items: Option<(
@@ -1364,6 +1369,8 @@ impl PlayerListener {
             narrative: crate::narrative::Session::default(),
             vehicles: None,
             population: None,
+            models: crate::vehicle_content::models::Models::default(),
+            model_requests: models::Requests::default(),
             traffic_content: None,
             traffic_population: None,
             police_items: None,
@@ -1765,6 +1772,10 @@ impl PlayerListener {
         self.trigger_volumes = trigger_volumes;
         self.world_activation = world_activation;
         self.outbound.extend_sections(sections);
+        self.models = population
+            .as_ref()
+            .map(|p| crate::vehicle_content::models::Models::new(p.registrations()))
+            .unwrap_or_default();
         self.population = population;
         self.traffic_population = traffic_population;
         self.rival_population = rival_population;

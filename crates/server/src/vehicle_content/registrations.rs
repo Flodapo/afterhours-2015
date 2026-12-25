@@ -119,9 +119,17 @@ impl Registry {
         Ok(result)
     }
     pub fn mesh_level(&self, name: &str) -> Result<u16, Error> {
-        self.root(&normalized(name.as_bytes())?)?
-            .map(|entry| entry.next)
-            .ok_or(Error::Unsupported)
+        self.registered(name)?.ok_or(Error::Unsupported)
+    }
+    /// The level a bundle is registered under, if it is.
+    pub fn registered(&self, name: &str) -> Result<Option<u16>, Error> {
+        Ok(self
+            .root(&normalized(name.as_bytes())?)?
+            .map(|entry| entry.next))
+    }
+    /// Registered levels, the startup content's included.
+    pub fn level_count(&self) -> usize {
+        self.levels.len()
     }
     pub fn prepare(&mut self, names: &[&str]) -> Result<Prepared, Error> {
         if names.len() > 32 {

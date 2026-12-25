@@ -61,24 +61,34 @@ save-edit.bat set-rep 40
 save-edit.bat unlock-all
 ```
 
-## Race leave / checkpoint backlog fix
+## When the world stops answering
 
-When open events (or other producers) fill the listener section queue, an
-in-race DNF or leave that needed more than one free section could roll back
-every tick (Spike `circuitrace_005_nar`: `TimedOut` chosen repeatedly, driver
-stuck). The server now:
+Symptoms: checkpoints no longer count, a race can be neither finished nor left,
+the garage does not open, traffic stands still. The menus still work.
 
-- Holds catalog invitation writes while a race owns the driver
-- Batches invitation publishes in free roam
-- Reserves section headroom for race leave/checkpoint frames
-- Makes room for a newly chosen exit when the queue is nearly full
+Cause (found in the play logs of 2026-12-15 and 2026-12-25): every car model is
+a bundle the game loads when the server names it. The server sent a computer
+driver's car together with its model, and that frame held every later one until
+the game had loaded it. The first 19 or so models of a session load at once.
+After that the game takes seconds, half a minute, or never finishes. A second
+or third race was enough to get there.
 
-Regression: `a_dnf_exit_commits_when_the_section_queue_has_only_one_free_slot`.
+The server now asks for the model first and creates the car once the game has
+it. Rivals, police and race opponents share a limited number of models and then
+use cars the game already has. Draft behaviour:
+[`computer-drivers-car-models.feature`](../specs/traffic/computer-drivers-car-models.feature).
 
-## Garage entry under open events
+The server log shows it, one line per model:
 
-A full open-events unlock burst can also starve free-roam garage entry (phone,
-pause map, and the entrance prompt). Ambient producers stop below the section
-bound so race leave and garage/map frames keep headroom; client frames may
-still spend that headroom up to the full queue. Discovery and invitation
-publishes slow down while the section lane is tight.
+| Log line | Meaning |
+| --- | --- |
+| `car model loaded by the client` | The model's bundle and `waited_ms` |
+| `the client has not loaded a car model yet` | A model still missing after 5 s; the game goes on without it |
+| `owned event starts with its opponents' cars loaded` | A race start that waited, or that used stand-in cars |
+
+The driver's own garage cars count towards the same limit and are never
+refused. Restart the game after a long session with many different cars.
+
+A race exit also needs room in the outgoing queue. Other producers stop four
+sections short of the bound while a race runs, and open events publish their
+invitations a few at a time. A queued section is never dropped.

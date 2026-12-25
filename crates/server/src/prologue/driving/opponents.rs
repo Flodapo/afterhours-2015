@@ -147,7 +147,7 @@ impl Active {
         content
             .opponents()
             .ok_or(Error::Unsupported)?
-            .car_id(self.opponent(participant)?.selection.persona)
+            .car_id(&self.opponent(participant)?)
     }
 
     /// All cars are constructed before admission. Retain both the roster and

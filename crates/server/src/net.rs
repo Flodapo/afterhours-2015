@@ -1122,6 +1122,10 @@ fn world_ticks(
             queue_owned(listener, host, previous, connection)?;
             timing.record(loop_timing::Stage::Queue, Instant::now());
         }
+        // Before the steps that create AI cars: they need the client's models.
+        if let Some(levels) = host.reported_levels() {
+            listener.take_levels(levels, tick);
+        }
         listener.release_intro_presentation(host);
         if let Err(error) = listener.advance_sequences(tick) {
             warn!(connection, ?error, "sequence world clock rejected");
@@ -1278,7 +1282,9 @@ fn flush_owned(
         match host.queue_content(message.target(), &bytes) {
             Ok(chunks) => {
                 info!(connection, chunks, "owned content queued");
-                listener.pending_content.pop_front();
+                if let Some(message) = listener.pending_content.pop_front() {
+                    listener.content_queued(&message);
+                }
             }
             Err(nfs_world::session::Error::Application(application::Error::Window)) => break,
             Err(error) => {

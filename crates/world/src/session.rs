@@ -1055,6 +1055,16 @@ impl Host {
         (self.registered_handles, reported)
     }
 
+    /// The levels the client has reported as loaded: the ones a queued scene
+    /// may name without holding the replication stream (`missing_scene_level`).
+    /// `None` before the session runs and after it closed.
+    pub fn reported_levels(&self) -> Option<&std::collections::BTreeSet<u16>> {
+        match &self.stage {
+            Stage::Running { world, .. } => Some(&world.reported),
+            _ => None,
+        }
+    }
+
     pub fn content_progress(&self) -> (usize, usize) {
         (self.content_sent, self.content.len())
     }

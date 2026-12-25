@@ -96,6 +96,65 @@ pub(crate) fn fixture() -> (Value, Catalog, Collection) {
         },
     )
 }
+/// The definition of constructed car model `model`; model 0 is
+/// [`fixture`]'s own.
+pub(crate) fn model_definition(model: u8) -> [u8; 16] {
+    if model == 0 {
+        [1; 16]
+    } else {
+        [0x40 + model; 16]
+    }
+}
+
+/// The bundle that holds constructed car model `model`.
+pub(crate) fn model_bundle(model: u8) -> String {
+    if model == 0 {
+        "car/test_bundle".into()
+    } else {
+        format!("car/model_{model}_bundle")
+    }
+}
+
+/// [`fixture`] with `count` car models that differ in their definition,
+/// blueprint and bundle, and one car of each.
+pub(crate) fn fixture_models(count: u8) -> (Value, Catalog, Vec<Collection>) {
+    let (mut json, _, items) = fixture();
+    let own = [
+        Class::RaceVehicleItemData,
+        Class::RimsItemData,
+        Class::RimsItemData,
+        Class::TiresItemData,
+        Class::TiresItemData,
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(i, class)| ([i as u8 + 1; 16], class));
+    let further = (1..count).map(|model| (model_definition(model), Class::RaceVehicleItemData));
+    let classes = Catalog::new(own.chain(further)).unwrap();
+    let first = json["vehicles"][0].clone();
+    for model in 1..count {
+        let id = guid(model_definition(model)[0]);
+        let mut vehicle = first.clone();
+        vehicle["definitions"] = json!([id]);
+        vehicle["blueprint"] = json!(format!("car/model_{model}"));
+        vehicle["bundle"] = json!(model_bundle(model));
+        json["vehicles"].as_array_mut().unwrap().push(vehicle);
+        for part in ["customization", "mesh"] {
+            let rows = json["parts"][part].as_array_mut().unwrap();
+            let mut row = rows[0].clone();
+            row["guid"] = json!(id);
+            rows.push(row);
+        }
+    }
+    let cars = (0..count)
+        .map(|model| {
+            let mut items = items.clone();
+            items.items.get_mut(&1).unwrap().definition = model_definition(model);
+            items
+        })
+        .collect();
+    (json, classes, cars)
+}
 fn request(items: &Collection) -> Request<'_> {
     Request {
         items,

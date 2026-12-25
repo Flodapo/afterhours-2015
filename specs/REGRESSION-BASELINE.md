@@ -81,6 +81,7 @@ These files cover the remaining released server operations and the underlying ru
 - [Score drift trials and rank drift contests](events/drift-trials-and-contests.feature)
 - [Drive a gymkhana for score to its finish](events/gymkhana.feature) (draft awaiting owner approval)
 - [Leave a race or resume it after a crash](events/leaving-timeout-crash.feature)
+- [Open every ordinary event from the saved settings](events/open-events.feature) (draft awaiting owner approval)
 - [Populate the event grid with the event’s opponents](events/opponents.feature)
 - [Award a payout on each completed race](events/payouts.feature)
 - [Count route checkpoints and laps in sprints and circuits](events/sprint-and-circuit.feature)
@@ -177,6 +178,7 @@ These files cover the remaining released server operations and the underlying ru
 ### Traffic
 
 - [AI participants in the shared world](traffic/ai-participants.feature)
+- [Keep the world moving while the game loads a computer driver's car](traffic/computer-drivers-car-models.feature) (draft awaiting owner approval)
 - [Traffic delivery order and removal](traffic/delivery-order-and-removal.feature)
 - [Traffic road goals](traffic/traffic-goals-and-paths.feature)
 

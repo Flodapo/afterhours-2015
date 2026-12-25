@@ -71,4 +71,16 @@ impl Content {
     pub fn racers(&self) -> usize {
         self.data.racers.len()
     }
+
+    /// The roaming racers' cars, for an event racer that cannot have its own.
+    pub(crate) fn stand_ins(&self) -> impl Iterator<Item = crate::event_ai::StandIn> + '_ {
+        self.data
+            .personas
+            .iter()
+            .zip(&self.presets)
+            .map(|(provider, preset)| crate::event_ai::StandIn {
+                provider: provider.clone(),
+                preset: preset.clone(),
+            })
+    }
 }

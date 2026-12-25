@@ -14,10 +14,24 @@ pub(super) fn restartable_harness() -> Harness {
 }
 
 fn harness_with(content: fn(crate::event_ai::Content) -> event_logic::Content) -> Harness {
-    let (ai, mut world, mut registry) = rivals::event_fixture_with(HOST_SELECTOR as u8);
-    let (rivals, _, _, messages) = rivals::fixture(HOST_SELECTOR as u8);
+    harness_cars(&[0, 0], &[&[0, 1], &[0, 1]], content)
+}
+
+/// An event whose racers drive the constructed models `cars`
+/// (`vehicle_content::tests::fixture_models`), with one grid place for each
+/// of `places`, open to those racers. The driver has model 0's car, and only
+/// that model is registered.
+pub(super) fn harness_cars(
+    cars: &[u8],
+    places: &[&[usize]],
+    content: fn(crate::event_ai::Content) -> event_logic::Content,
+) -> Harness {
+    let (rivals, mut world, mut registry, messages) =
+        rivals::fixture_cars(HOST_SELECTOR as u8, true, cars);
+    let ai = rivals::event_roster(&rivals, places);
+    let (own, _, _) = rivals::event_fixture_with(HOST_SELECTOR as u8);
     let (participant, car) =
-        crate::event_ai::tests::driver(&ai, &mut world, &mut registry, HOST_SELECTOR as u8);
+        crate::event_ai::tests::driver(&own, &mut world, &mut registry, HOST_SELECTOR as u8);
     fixture::add_scenes(&mut world, 10);
     let content = Arc::new(content(ai));
     let mut population = Population::new(&messages).unwrap();

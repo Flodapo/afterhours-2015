@@ -437,3 +437,155 @@ fn executes_pur_car_model_003() {
         check_requested_event_patrol,
     );
 }
+
+const CAR_MODELS: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../specs/traffic/computer-drivers-car-models.feature"
+));
+
+/// The district's officers near the driver, and a client that loads a car
+/// model only when the test says so.
+struct Post {
+    listener: PlayerListener,
+    loaded: BTreeSet<u16>,
+    now: u64,
+    /// Bundles of police cars asked for so far.
+    asked: Vec<String>,
+    /// The scene bundles of the police cars that appeared, in order.
+    appeared: Vec<u32>,
+}
+
+impl Post {
+    /// The nearest officer stands at the first of the district's `points`.
+    fn new(points: &[usize]) -> Self {
+        let mut installed = crate::event_logic::installed_tests::installed()
+            .expect("installed police vehicles are required");
+        let original = installed.index.cop_slots().unwrap();
+        let (listener, traffic, profile) = district_world(&installed, &original, points);
+        let mut listener = listener.with_traffic(Some(traffic), Some(&profile));
+        let registrations = listener.population.as_ref().unwrap().registrations();
+        listener.models = crate::vehicle_content::models::Models::new(registrations);
+        let loaded = (1..=registrations.level_count() as u16).collect();
+        Self {
+            listener,
+            loaded,
+            now: 0,
+            asked: Vec::new(),
+            appeared: Vec::new(),
+        }
+    }
+    fn load(&mut self, bundle: &str) {
+        let registrations = self.listener.population.as_ref().unwrap().registrations();
+        let level = registrations.registered(bundle).unwrap();
+        self.loaded.insert(level.expect("the server asked for it"));
+    }
+    fn tick(&mut self) {
+        self.listener.take_levels(&self.loaded, self.now);
+        self.listener.advance_traffic(self.now).unwrap();
+        self.now += 50;
+        for message in self.listener.pending_content.drain(..) {
+            if let Message::Names(names) = message {
+                let names = names.entries.into_iter().map(|(_, name)| name);
+                self.asked.extend(
+                    names
+                        .map(|name| String::from_utf8(name).unwrap())
+                        .filter(|name| name.starts_with("Vehicles/player/")),
+                );
+            }
+        }
+        while let Some((section, _)) = self.listener.outbound.entries.pop_front() {
+            for record in &section.records {
+                match &record.initial {
+                    // The session holds every later frame for this level.
+                    Some(Initial::SubLevel { prefix, .. }) => assert!(
+                        prefix.level_id == 0 || self.loaded.contains(&prefix.level_id),
+                        "a frame waits for level {}",
+                        prefix.level_id
+                    ),
+                    Some(Initial::Vehicle { prefix, .. }) => {
+                        let scene = prefix.parent.as_ref().unwrap().reference.unwrap();
+                        let objects = self.listener.players.objects();
+                        let Initial::SubLevel { prefix, .. } = &objects.get(scene).unwrap().initial
+                        else {
+                            panic!("a car's scene");
+                        };
+                        self.appeared.push(prefix.content_key);
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+}
+
+fn key(bundle: &str) -> u32 {
+    name_key(bundle.as_bytes()).unwrap()
+}
+
+// Executes: AI-CAR-LOAD-003
+// Spec: AI-CAR-LOAD-003
+#[test]
+#[ignore = "requires installed vehicle profiles and dispatchers"]
+fn executes_ai_car_load_003() {
+    crate::feature_steps::run(
+        CAR_MODELS,
+        "AI-CAR-LOAD-003",
+        || Post::new(&[4]),
+        |post, keyword, step| {
+            match (keyword, step) {
+                (
+                    "Given",
+                    "a police officer is due near the driver and the game has not loaded its police car",
+                ) => {
+                    let registrations = post.listener.population.as_ref().unwrap().registrations();
+                    assert_eq!(registrations.registered(CROWN).unwrap(), None);
+                }
+                ("When", "the server prepares that officer") => post.tick(),
+                ("Then", "it asks the game for the model and the officer keeps its post") => {
+                    assert_eq!(post.asked, [CROWN]);
+                    for _ in 0..10 {
+                        post.tick();
+                    }
+                    assert_eq!(post.asked, [CROWN], "asked once");
+                    assert!(post.appeared.is_empty());
+                    let traffic = post.listener.traffic_population.as_ref().unwrap();
+                    assert!(traffic.cops().is_empty(), "not in the driver's world yet");
+                }
+                ("When", "the game reports the model loaded") => {
+                    post.load(CROWN);
+                    post.tick();
+                }
+                ("Then", "the officer appears in its assigned police car") => {
+                    assert_eq!(post.appeared, [key(CROWN)]);
+                    let traffic = post.listener.traffic_population.as_ref().unwrap();
+                    assert_eq!(traffic.cops().len(), 1);
+                }
+                _ => return false,
+            }
+            true
+        },
+    );
+}
+
+/// A Charger that does not load keeps neither the next officer away nor its
+/// own driver: that one takes the traffic's police car in the end.
+// Spec: AI-CAR-LOAD-003 (partly: a police car that stays away)
+#[test]
+#[ignore = "requires installed vehicle profiles and dispatchers"]
+fn a_police_car_that_never_loads_keeps_no_officer_away() {
+    let mut post = Post::new(&[8, 4]);
+    post.tick();
+    assert_eq!(post.asked, [CHARGER, CROWN]);
+    post.load(CROWN);
+    post.tick();
+    assert_eq!(post.appeared, [key(CROWN)], "the farther officer");
+    while post.now <= crate::vehicle_content::models::PATIENCE_MS {
+        assert_eq!(post.appeared.len(), 1);
+        post.tick();
+    }
+    post.tick();
+    assert_eq!(post.appeared.len(), 2, "the Charger's officer");
+    assert_ne!(post.appeared[1], key(CHARGER));
+    let traffic = post.listener.traffic_population.as_ref().unwrap();
+    assert_eq!(traffic.cops().len(), 2);
+}

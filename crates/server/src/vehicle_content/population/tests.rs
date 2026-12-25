@@ -9,6 +9,8 @@ use nfs_world::{
 };
 use serde_json::json;
 
+mod every_car;
+
 pub(crate) fn previews(layout: &Layout, items: Arc<Collection>) -> Arc<PreviewCars> {
     Arc::new(PreviewCars {
         garage: nfs_content::garage::starter::Garage {

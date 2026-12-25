@@ -224,6 +224,7 @@ impl PlayerListener {
         let mut rivals = rivals.clone();
         // RECORDED INPUT, replay only: nothing in a live session.
         rivals.set_recorded(&self.recorded_rivals);
+        rivals.set_models(self.models.clone());
         let mut population = self.population.clone().ok_or(replication::Error::Shape)?;
         let previous = population.registrations().clone();
         let mut registrations = previous.clone();
@@ -303,6 +304,7 @@ impl PlayerListener {
         self.rival_population = Some(rivals);
         // The edge drains content before these creation sections, so the client
         // knows every selected part's mesh identity before it constructs the car.
+        // A model a racer still waits for is registered here without a section.
         self.pending_content.extend(changes.messages);
         self.queue_entries(entries);
         Ok(())
