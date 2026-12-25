@@ -51,11 +51,7 @@ fn offered(content: &Arc<availability::Content>, open: bool) -> BTreeSet<String>
         Fact::States(_) => Some(false),
         Fact::IntegerRange(id) if open && content.rep_level_gate(id) => Some(true),
         Fact::IntegerRange(id) => content.integer(id).map(|(range, _)| range.contains(0)),
-        Fact::Boolean(id) => content
-            .conditions()
-            .get(id)?
-            .evaluate(|_| Some(false))
-            .ok(),
+        Fact::Boolean(id) => content.conditions().get(id)?.evaluate(|_| Some(false)).ok(),
         _ => None,
     };
     // The copied memberships settle on the driver's first evaluations.
@@ -106,10 +102,9 @@ fn executes_evt_open_006() {
                 ("Then", "no ordinary event is offered") => {
                     assert!(offer.is_disjoint(&ordinary), "{offer:?}");
                 }
-                (
-                    "When",
-                    "the server evaluates the same driver with open events on",
-                ) => *offer = offered(&content, true),
+                ("When", "the server evaluates the same driver with open events on") => {
+                    *offer = offered(&content, true)
+                }
                 ("Then", "every ordinary event of the installed game is offered") => {
                     let locked: Vec<_> = ordinary.difference(offer).collect();
                     assert!(locked.is_empty(), "still locked: {locked:?}");

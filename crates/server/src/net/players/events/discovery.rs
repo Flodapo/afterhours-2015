@@ -95,6 +95,7 @@ impl State {
             _ => None,
         }
     }
+    #[allow(clippy::too_many_arguments)]
     fn project(
         &mut self,
         content: &Arc<availability::Content>,

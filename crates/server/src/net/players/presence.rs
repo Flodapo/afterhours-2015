@@ -136,7 +136,10 @@ impl PlayerListener {
         } else {
             split_scenes(records, nfs_world::application::OUTBOUND_FRAME_BITS - 96)?
         };
-        if sections.len() > self.section_admit_limit().saturating_sub(self.outbound.sections.len())
+        if sections.len()
+            > self
+                .section_admit_limit()
+                .saturating_sub(self.outbound.sections.len())
         {
             return Ok(());
         }

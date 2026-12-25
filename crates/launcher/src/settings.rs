@@ -246,7 +246,8 @@ mod tests {
             |dir, keyword, step| {
                 match (keyword, step) {
                     ("Given", "the saved settings have open events off") => {
-                        let saved = resolve(dir, change(Some(150), Some(Rivals::Count(2)))).unwrap();
+                        let saved =
+                            resolve(dir, change(Some(150), Some(Rivals::Count(2)))).unwrap();
                         assert!(!saved.open_events);
                         assert!(!saved.server_arguments().contains(&"--open-events".into()));
                     }
@@ -399,7 +400,10 @@ mod tests {
     fn the_file_is_created_updated_kept_and_validated() {
         let dir = crate::testing::scratch("settings");
         // First use writes the original settings for the player to edit.
-        assert_eq!(resolve(&dir, Change::default()).unwrap(), Settings::default());
+        assert_eq!(
+            resolve(&dir, Change::default()).unwrap(),
+            Settings::default()
+        );
         let saved: serde_json::Value =
             serde_json::from_slice(&std::fs::read(dir.join(FILE)).unwrap()).unwrap();
         assert_eq!(

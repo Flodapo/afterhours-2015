@@ -187,14 +187,14 @@ fn resolve_data_dir(explicit: Option<&Path>) -> Result<PathBuf, String> {
     }
     #[cfg(windows)]
     {
-        let base = std::env::var_os("LOCALAPPDATA")
-            .ok_or("LOCALAPPDATA is not set; pass --data-dir.")?;
-        return Ok(PathBuf::from(base).join("Afterhours2015"));
+        let base =
+            std::env::var_os("LOCALAPPDATA").ok_or("LOCALAPPDATA is not set; pass --data-dir.")?;
+        Ok(PathBuf::from(base).join("Afterhours2015"))
     }
     #[cfg(target_os = "macos")]
     {
         let home = std::env::var_os("HOME").ok_or("HOME is not set; pass --data-dir.")?;
-        return Ok(PathBuf::from(home).join("Library/Application Support/Afterhours2015"));
+        Ok(PathBuf::from(home).join("Library/Application Support/Afterhours2015"))
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {
@@ -202,7 +202,7 @@ fn resolve_data_dir(explicit: Option<&Path>) -> Result<PathBuf, String> {
             return Ok(PathBuf::from(xdg).join("afterhours2015"));
         }
         let home = std::env::var_os("HOME").ok_or("HOME is not set; pass --data-dir.")?;
-        return Ok(PathBuf::from(home).join(".local/share/afterhours2015"));
+        Ok(PathBuf::from(home).join(".local/share/afterhours2015"))
     }
 }
 
@@ -217,7 +217,11 @@ struct Session {
 }
 
 impl Session {
-    fn open(data: &Path, account: Option<&str>, content_dir: Option<&Path>) -> Result<Self, String> {
+    fn open(
+        data: &Path,
+        account: Option<&str>,
+        content_dir: Option<&Path>,
+    ) -> Result<Self, String> {
         if !data.is_dir() {
             return Err(format!(
                 "Data directory not found: {}\nRun setup/start once first.",
@@ -241,9 +245,8 @@ impl Session {
         };
         let account = parse_account(&account_hex)?;
         let root = data.join("artifacts").join("account");
-        let repository = SqliteRepository::open_existing_directory(&root).map_err(|e| {
-            format!("Cannot open account store at {}: {e:?}", root.display())
-        })?;
+        let repository = SqliteRepository::open_existing_directory(&root)
+            .map_err(|e| format!("Cannot open account store at {}: {e:?}", root.display()))?;
         if repository
             .writer_is_leased(account)
             .map_err(|e| format!("Cannot check save lock: {e:?}"))?
@@ -277,15 +280,15 @@ impl Session {
     fn print_status(&self) -> Result<(), String> {
         let cash = Balance::from_snapshot(&self.snapshot)
             .map_err(|_| "Saved bank record is invalid.".to_owned())?;
-        let loaded = self
-            .catalog
-            .view(&self.snapshot)
-            .map_err(|_| {
-                "Saved tables are not initialized. Start the server once, then retry.".to_owned()
-            })?;
+        let loaded = self.catalog.view(&self.snapshot).map_err(|_| {
+            "Saved tables are not initialized. Start the server once, then retry.".to_owned()
+        })?;
         let scores =
             Scores::load(&loaded).map_err(|_| "Saved REP values are invalid.".to_owned())?;
-        let level = self.thresholds.evaluate(scores).get(reputation::Field::Level);
+        let level = self
+            .thresholds
+            .evaluate(scores)
+            .get(reputation::Field::Level);
         println!("Account : {}", self.account_hex);
         println!("Cash    : ${}", cash.0);
         println!("REP     : level {level} (score {})", scores.total);
@@ -409,7 +412,11 @@ fn now() -> Timestamp {
 }
 
 fn parse_account(id: &str) -> Result<AccountId, String> {
-    if id.len() != 32 || !id.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()) {
+    if id.len() != 32
+        || !id
+            .bytes()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+    {
         return Err("An account ID is 32 lowercase hexadecimal characters.".into());
     }
     let mut bytes = [0u8; 16];
@@ -425,7 +432,10 @@ fn locate_content(data: &Path, explicit: Option<&Path>) -> Result<PathBuf, Strin
         if path.is_dir() {
             return Ok(path.to_path_buf());
         }
-        return Err(format!("--content-dir is not a directory: {}", path.display()));
+        return Err(format!(
+            "--content-dir is not a directory: {}",
+            path.display()
+        ));
     }
     if let Some(from_session) = content_from_current_session(data) {
         return Ok(from_session);
@@ -451,10 +461,7 @@ fn locate_content(data: &Path, explicit: Option<&Path>) -> Result<PathBuf, Strin
         if name.len() != 64 || !name.bytes().all(|b| b.is_ascii_hexdigit()) {
             continue;
         }
-        let modified = entry
-            .metadata()
-            .and_then(|m| m.modified())
-            .ok();
+        let modified = entry.metadata().and_then(|m| m.modified()).ok();
         caches.push((modified, path));
     }
     match caches.len() {
@@ -465,7 +472,7 @@ fn locate_content(data: &Path, explicit: Option<&Path>) -> Result<PathBuf, Strin
         1 => Ok(caches.pop().unwrap().1),
         _ => {
             // Prefer the newest cache when several fingerprints exist.
-            caches.sort_by(|a, b| b.0.cmp(&a.0));
+            caches.sort_by_key(|cache| std::cmp::Reverse(cache.0));
             let chosen = caches.into_iter().next().unwrap().1;
             eprintln!(
                 "note: several content caches found; using newest {}",
@@ -500,17 +507,11 @@ fn content_from_current_session(data: &Path) -> Option<PathBuf> {
         .join(&pointer.id)
         .join("prepare.stdout.json");
     let value: serde_json::Value = serde_json::from_slice(&fs::read(&report).ok()?).ok()?;
-    let fingerprint = value
-        .get("install_content")?
-        .get("fingerprint")?
-        .as_str()?;
+    let fingerprint = value.get("install_content")?.get("fingerprint")?.as_str()?;
     if fingerprint.len() != 64 || !fingerprint.bytes().all(|b| b.is_ascii_hexdigit()) {
         return None;
     }
-    let directory = data
-        .join("artifacts")
-        .join("content")
-        .join(fingerprint);
+    let directory = data.join("artifacts").join("content").join(fingerprint);
     directory.is_dir().then_some(directory)
 }
 

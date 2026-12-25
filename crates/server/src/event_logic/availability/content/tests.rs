@@ -427,10 +427,7 @@ fn rep_unlock(source: &mut Source, manager: &Identity, minimum: i32, story: bool
 /// with the story condition ([`rep_unlock`]); its mission-switch (scene)
 /// notifications and its start volume hold for the player alone (READ:
 /// installed start-volume programs carry no level range).
-pub(crate) fn rep_gated_fixture(
-    event: &crate::event_logic::Content,
-    minimum: i32,
-) -> Arc<Content> {
+pub(crate) fn rep_gated_fixture(event: &crate::event_logic::Content, minimum: i32) -> Arc<Content> {
     let base = gated_fixture(event);
     let mut source = base.source.clone();
     let manager = base.player_manager().clone();

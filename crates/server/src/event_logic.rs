@@ -2830,8 +2830,5 @@ pub(crate) fn scripted_goals(
 
 #[cfg(test)]
 pub(crate) mod installed_tests;
-// TEMPORARY LOCAL PROBE HOOK: remove before committing.
-#[cfg(test)]
-mod probe;
 #[cfg(test)]
 pub(crate) mod tests;

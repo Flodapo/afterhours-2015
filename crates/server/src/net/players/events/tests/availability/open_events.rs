@@ -196,7 +196,10 @@ fn open_events_is_per_session_and_survives_a_rebuilt_session() {
     let mut closed = locked_setup();
     open.run(1000, vec![]);
     closed.run(1000, vec![]);
-    assert!(open.listener.event_available(&open.content, open.participant));
+    assert!(
+        open.listener
+            .event_available(&open.content, open.participant)
+    );
     assert!(
         !closed
             .listener
@@ -232,10 +235,7 @@ fn executes_evt_open_001() {
                     h.run(1100, vec![h.start_crossing(3)]);
                 }
                 ("Given", "open events is on") => set_open(h, true),
-                (
-                    "When",
-                    "the driver is in free roam and drives into the event's start area",
-                ) => {
+                ("When", "the driver is in free roam and drives into the event's start area") => {
                     let offered = h.run(2000, vec![]);
                     *switched_on = unlock_calls(h, &offered, 0);
                     assert!(h.run(2100, vec![]).rpcs.is_empty(), "published once");
@@ -276,10 +276,7 @@ fn executes_evt_open_002() {
                     "an ordinary event unlocks at a REP level the driver has not reached",
                 ) => {}
                 ("Given", "open events is off") => set_open(h, false),
-                (
-                    "When",
-                    "the driver is in free roam and drives into the event's start area",
-                ) => {
+                ("When", "the driver is in free roam and drives into the event's start area") => {
                     let joined = h.run(2000, vec![]);
                     *switched_on = unlock_calls(h, &joined, 0);
                     *created = h.run(2200, vec![h.start_crossing(2)]).created();
@@ -318,11 +315,8 @@ fn locked_swap_setup() -> (Harness, event_logic::Content) {
         nfs_services::speedwall::Layout::TimeRep,
     )
     .unwrap();
-    let availability = event_logic::availability::rep_swap_fixture(
-        (&h.content, 8),
-        (&narrative, 9),
-        UNLOCK_LEVEL,
-    );
+    let availability =
+        event_logic::availability::rep_swap_fixture((&h.content, 8), (&narrative, 9), UNLOCK_LEVEL);
     h.listener.events = Some(Arc::new(
         Catalog::new_gated(
             vec![h.content.as_ref().clone(), narrative.clone()],
@@ -353,10 +347,7 @@ fn executes_evt_open_003() {
                     assert!(h.listener.event_available(&h.content, p));
                     assert!(!h.listener.event_available(narrative, p));
                 }
-                (
-                    "Given",
-                    "the story version of an ordinary event is open for the driver",
-                ) => {
+                ("Given", "the story version of an ordinary event is open for the driver") => {
                     h.listener.persistent = Some(saved_level(0, true, false));
                 }
                 ("When", "the driver is in free roam") => {
@@ -365,10 +356,7 @@ fn executes_evt_open_003() {
                 ("Then", "the server offers the story version to that driver") => {
                     assert!(h.listener.event_available(narrative, p));
                 }
-                (
-                    "Then",
-                    "the server does not offer the ordinary event to that driver",
-                ) => {
+                ("Then", "the server does not offer the ordinary event to that driver") => {
                     assert!(!h.listener.event_available(&h.content, p));
                     // The story objective completes: the ordinary event is
                     // offered again in the story version's place.

@@ -286,10 +286,7 @@ mod tests {
         );
         let read = |text: &str| AiSettings::from_json(text.as_bytes());
         assert_eq!(read(r#"{"open_events": true}"#), Ok(open));
-        assert_eq!(
-            read(r#"{"open_events": false}"#),
-            Ok(AiSettings::default())
-        );
+        assert_eq!(read(r#"{"open_events": false}"#), Ok(AiSettings::default()));
         // A file saved before the key existed reads as off.
         assert_eq!(
             read(r#"{"traffic_percent": 100, "rival_limit": null}"#),

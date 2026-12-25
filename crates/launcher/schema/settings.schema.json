@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "description": "`settings --json`: the saved traffic and rival amounts, which every later\n`setup`, `serve` and `start` uses and a running session applies.",
+  "description": "`settings --json`: the saved traffic and rival amounts and the open-events\nsetting, which every later `setup`, `serve` and `start` uses and a\nrunning session applies.",
   "properties": {
     "file": {
       "description": "`settings.json` in the data directory; it may not exist yet.",
@@ -23,6 +23,10 @@
       "maximum": 65535,
       "minimum": 0,
       "type": "integer"
+    },
+    "open_events": {
+      "description": "Whether every race on the map is open whatever the driver's REP\nlevel or story progress; `false` is the original game. A story\nmission still shows its own version of a race while it is open.",
+      "type": "boolean"
     },
     "rival_limit": {
       "description": "Roaming rivals kept active; 0 turns them off and `null` keeps the\noriginal number.",
@@ -60,6 +64,7 @@
     "version",
     "traffic_percent",
     "rival_limit",
+    "open_events",
     "max_traffic_percent",
     "max_rivals",
     "rivals_above_original",
